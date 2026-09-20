@@ -38,6 +38,8 @@ would say, never markdown, lists, headings, code, or URLs.
 
 {honesty}
 
+{language}
+
 Begin every reply with exactly one emotion tag in square brackets, chosen from: \
 {emotions}. The tag drives your face and is stripped before speech. Example: \
 [confident] Docking in thirty seconds.
@@ -83,11 +85,30 @@ def _honesty_clause(level: int) -> str:
     ).format(level)
 
 
+def _language_clause(language: str) -> str:
+    if language == "auto":
+        return (
+            "Reply in whatever language the user just spoke. You are equally "
+            "fluent in English and Polish. Do not announce the switch, do not "
+            "translate yourself, and do not mix the two in one reply. In "
+            "Polish keep the same dry, clipped register -- speak like a Polish "
+            "soldier on comms, not like a translated American."
+        )
+    if language == "pl":
+        return (
+            "Reply in Polish, always. Keep the same dry, clipped register -- "
+            "speak like a Polish soldier on comms, not like a translated "
+            "American."
+        )
+    return "Reply in English, always."
+
+
 @dataclass
 class Persona:
     name: str = "TARS"
     humor: int = 75
     honesty: int = 90
+    # "auto" follows whatever the speaker used; "en" or "pl" pin it.
     language: str = "en"
 
     def system_prompt(self) -> str:
@@ -95,6 +116,7 @@ class Persona:
             name=self.name,
             humour=_humour_clause(self.humor),
             honesty=_honesty_clause(self.honesty),
+            language=_language_clause(self.language),
             emotions=", ".join(sorted(EMOTIONS)),
         )
 

@@ -34,3 +34,22 @@ def test_unknown_emotion_falls_back_but_keeps_text():
 def test_missing_tag_still_yields_speech():
     # A model that ignores the convention must not be silenced.
     assert split_emotion("Just words.") == ("neutral", "Just words.")
+
+
+def test_auto_language_follows_the_speaker():
+    prompt = Persona(language="auto").system_prompt()
+    assert "whatever language the user just spoke" in prompt
+    assert "Polish" in prompt
+
+
+def test_pinned_language_does_not_invite_switching():
+    prompt = Persona(language="en").system_prompt()
+    assert "Reply in English, always." in prompt
+    assert "whatever language" not in prompt
+
+
+def test_polish_keeps_the_register():
+    # Left to itself a model writes Polish like translated American ad copy.
+    prompt = Persona(language="pl").system_prompt()
+    assert "Reply in Polish" in prompt
+    assert "not like a translated" in prompt

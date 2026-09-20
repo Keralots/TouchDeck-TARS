@@ -18,7 +18,7 @@ from typing import Any
 
 import numpy as np
 
-from .base import ASRProvider, ProviderUnavailable
+from .base import ASRProvider, ProviderUnavailable, Transcript
 
 log = logging.getLogger(__name__)
 
@@ -76,9 +76,9 @@ class FasterWhisperASR(ASRProvider):
             log.info("whisper ready")
             return self._model
 
-    async def transcribe(self, pcm: bytes, sample_rate: int) -> str:
+    async def transcribe(self, pcm: bytes, sample_rate: int) -> Transcript:
         if not pcm:
-            return ""
+            return Transcript("")
         if sample_rate != 16000:
             # faster-whisper resamples internally, but only from a file; raw
             # arrays are assumed to be 16 kHz, so refuse rather than garble.
@@ -89,15 +89,17 @@ class FasterWhisperASR(ASRProvider):
         model = await self._ensure_model()
         samples = np.frombuffer(pcm, dtype=np.int16).astype(np.float32) / 32768.0
 
-        def run() -> str:
-            segments, _ = model.transcribe(
+        def run() -> Transcript:
+            segments, info = model.transcribe(
                 samples,
                 language=self._language,
                 beam_size=self._beam_size,
                 vad_filter=self._vad_filter,
                 condition_on_previous_text=False,
             )
-            return " ".join(segment.text.strip() for segment in segments).strip()
+            text = " ".join(segment.text.strip() for segment in segments).strip()
+            detected = getattr(info, "language", None) or self._language
+            return Transcript(text=text, language=detected)
 
         try:
             return await asyncio.to_thread(run)

@@ -24,7 +24,7 @@ from tars.config import (
 )
 from tars.memory import Memory
 from tars.persona import Persona
-from tars.providers.base import ASRProvider, LLMProvider, TTSProvider
+from tars.providers.base import ASRProvider, LLMProvider, Transcript, TTSProvider
 from tars.session import Session
 
 FRAME_BYTES = 16000 * 60 // 1000 * 2
@@ -63,13 +63,14 @@ class FakeCodec:
 
 
 class FakeASR(ASRProvider):
-    def __init__(self, text: str) -> None:
+    def __init__(self, text: str, language: str = "en") -> None:
         self.text = text
+        self.language = language
         self.seen_bytes = 0
 
-    async def transcribe(self, pcm: bytes, sample_rate: int) -> str:
+    async def transcribe(self, pcm: bytes, sample_rate: int) -> Transcript:
         self.seen_bytes = len(pcm)
-        return self.text
+        return Transcript(self.text, self.language)
 
 
 class FakeLLM(LLMProvider):
@@ -86,9 +87,11 @@ class FakeLLM(LLMProvider):
 class FakeTTS(TTSProvider):
     def __init__(self) -> None:
         self.spoken: list[str] = []
+        self.languages: list[str | None] = []
 
-    async def synthesize(self, text: str) -> bytes:
+    async def synthesize(self, text: str, language: str | None = None) -> bytes:
         self.spoken.append(text)
+        self.languages.append(language)
         return b"audio:" + text.encode()
 
 
@@ -308,3 +311,22 @@ async def test_noise_without_speech_is_not_a_turn(wired):
 
     assert session._reply_task is None
     assert not any(m["type"] == "stt" for m in socket.texts())
+
+
+@pytest.mark.asyncio
+async def test_reply_is_spoken_in_the_language_it_was_asked_in(wired):
+    # A Polish question answered by an American voice is worse than either.
+    session, _, asr, _, tts, _ = wired
+    asr.text = "Ile masz humoru?"
+    asr.language = "pl"
+
+    await session._on_text(json.dumps({"type": "hello", "version": 1}))
+    await session._on_text(json.dumps({"type": "listen", "state": "start"}))
+    frame = b"\x40\x10" * (FRAME_BYTES // 2)
+    for _ in range(34):
+        await session._on_binary(frame)
+    await session._on_text(json.dumps({"type": "listen", "state": "stop"}))
+    await session._reply_task
+
+    assert tts.languages, "nothing was spoken"
+    assert set(tts.languages) == {"pl"}

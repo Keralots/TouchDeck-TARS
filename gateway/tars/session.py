@@ -96,6 +96,7 @@ class Session:
         self._voiced_frames = 0
         self._dropped_frames = 0
         self._speech_ends_at = 0.0
+        self._language: str | None = None
         self._reply_task: asyncio.Task[None] | None = None
         self._first_audio_at: float | None = None
         self._mcp = McpClient(self._send_mcp, label=device_id)
@@ -301,7 +302,7 @@ class Session:
     async def _respond(self, pcm: bytes) -> None:
         started = time.monotonic()
         try:
-            text = await self._asr.transcribe(
+            transcript = await self._asr.transcribe(
                 pcm, self.config.audio.input_sample_rate
             )
         except ProviderUnavailable as exc:
@@ -309,14 +310,19 @@ class Session:
             await self._say_fallback("My ears are offline. Check the ASR service.")
             return
 
+        text = transcript.text
         if not is_speech(text):
             log.debug("[%s] discarding non-speech transcript %r", self.device_id, text)
             return
 
+        # The reply is spoken in whatever language the question was asked in.
+        self._language = transcript.language
+
         log.info(
-            "[%s] heard in %.2fs: %s",
+            "[%s] heard in %.2fs [%s]: %s",
             self.device_id,
             time.monotonic() - started,
+            transcript.language or "?",
             text,
         )
         await self._send(protocol.stt(self.session_id, text))
@@ -453,7 +459,7 @@ class Session:
             return
         await self._send(protocol.tts_sentence(self.session_id, sentence))
         try:
-            encoded = await self._tts.synthesize(sentence)
+            encoded = await self._tts.synthesize(sentence, self._language)
         except ProviderUnavailable as exc:
             log.error("[%s] TTS unavailable: %s", self.device_id, exc)
             return

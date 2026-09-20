@@ -11,7 +11,7 @@ import logging
 import aiohttp
 
 from ..audio import pcm_to_wav
-from .base import ASRProvider, ProviderUnavailable
+from .base import ASRProvider, ProviderUnavailable, Transcript
 
 log = logging.getLogger(__name__)
 
@@ -42,9 +42,9 @@ class OpenAICompatibleASR(ASRProvider):
             )
         return self._session
 
-    async def transcribe(self, pcm: bytes, sample_rate: int) -> str:
+    async def transcribe(self, pcm: bytes, sample_rate: int) -> Transcript:
         if not pcm:
-            return ""
+            return Transcript("")
         form = aiohttp.FormData()
         form.add_field(
             "file",
@@ -53,7 +53,10 @@ class OpenAICompatibleASR(ASRProvider):
             content_type="audio/wav",
         )
         form.add_field("model", self._model)
-        form.add_field("response_format", "json")
+        # verbose_json also reports the detected language, which decides which
+        # voice answers. Pinning `language` disables detection, so only send it
+        # when the caller explicitly wants one language.
+        form.add_field("response_format", "verbose_json")
         if self._language:
             form.add_field("language", self._language)
 
@@ -69,7 +72,10 @@ class OpenAICompatibleASR(ASRProvider):
         except aiohttp.ClientError as exc:
             raise ProviderUnavailable(f"ASR transport failure: {exc}") from exc
 
-        return (payload.get("text") or "").strip()
+        return Transcript(
+            text=(payload.get("text") or "").strip(),
+            language=payload.get("language") or self._language,
+        )
 
     async def aclose(self) -> None:
         if self._session and not self._session.closed:

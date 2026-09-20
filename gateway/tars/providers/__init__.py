@@ -6,7 +6,13 @@ Adding a backend means adding a branch here and a module next to it.
 from __future__ import annotations
 
 from ..config import ConfigError, ProviderConfig
-from .base import ASRProvider, LLMProvider, ProviderUnavailable, TTSProvider
+from .base import (
+    ASRProvider,
+    LLMProvider,
+    ProviderUnavailable,
+    Transcript,
+    TTSProvider,
+)
 
 
 def build_asr(cfg: ProviderConfig) -> ASRProvider:
@@ -60,6 +66,7 @@ def build_tts(cfg: ProviderConfig) -> TTSProvider:
             rate=cfg.get("rate", "+0%"),
             volume=cfg.get("volume", "+0%"),
             pitch=cfg.get("pitch", "+0Hz"),
+            voices=cfg.get("voices"),
         )
     if cfg.provider == "piper":
         from .tts_piper import PiperTTS
@@ -70,12 +77,14 @@ def build_tts(cfg: ProviderConfig) -> TTSProvider:
             length_scale=cfg.get("length_scale"),
             noise_scale=cfg.get("noise_scale"),
             noise_w_scale=cfg.get("noise_w_scale"),
+            voices=cfg.get("voices"),
         )
     raise ConfigError(f"unknown tts provider: {cfg.provider}")
 
 
 __all__ = [
     "ASRProvider",
+    "Transcript",
     "LLMProvider",
     "TTSProvider",
     "ProviderUnavailable",

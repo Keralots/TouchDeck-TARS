@@ -23,11 +23,13 @@ audio:
 
 persona:
   name: TARS
+  # "auto" answers in whichever language you spoke; "en" or "pl" pin it.
+  # TARS is American in the film, so English stays the default character.
   # Interstellar's settings. TARS ships at 90% honesty and a humor setting the
   # crew keeps adjusting. Both are live-tunable through the settings tool.
   humor: 75
   honesty: 90
-  language: en
+  language: auto
 
 asr:
   # Groq's hosted Whisper, measured against a 4.3s line on this VM:
@@ -43,7 +45,9 @@ asr:
   base_url: https://api.groq.com/openai/v1
   api_key: ${GROQ_API_KEY}
   model: whisper-large-v3-turbo
-  language: en
+  # No `language` on purpose: pinning it disables detection, and we need the
+  # detected language to choose which voice answers. Set it to "en" or "pl"
+  # only if auto-detection starts guessing wrong on short utterances.
 
   # Fully local alternative -- audio never leaves the machine.
   # provider: faster_whisper
@@ -87,6 +91,10 @@ tts:
   # 3.9s line -- high is not worth 3x the time through a small speaker.
   provider: piper
   voice: en_US-ryan-medium
+  # Per-language voices, keyed by what the ASR detected. Anything not listed
+  # falls back to `voice` above.
+  voices:
+    pl: pl_PL-darkman-medium
   # Below 1.0 speaks faster. Piper's own rate control beats resampling later.
   length_scale: 0.95
 

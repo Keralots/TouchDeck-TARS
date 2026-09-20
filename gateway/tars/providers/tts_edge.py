@@ -20,13 +20,15 @@ class EdgeTTS(TTSProvider):
         rate: str = "+0%",
         volume: str = "+0%",
         pitch: str = "+0Hz",
+        voices: dict[str, str] | None = None,
     ) -> None:
         self._voice = voice
+        self._voices = {k.lower(): v for k, v in (voices or {}).items()}
         self._rate = rate
         self._volume = volume
         self._pitch = pitch
 
-    async def synthesize(self, text: str) -> bytes:
+    async def synthesize(self, text: str, language: str | None = None) -> bytes:
         text = text.strip()
         if not text:
             return b""
@@ -37,9 +39,10 @@ class EdgeTTS(TTSProvider):
                 "edge-tts is not installed (pip install edge-tts)"
             ) from exc
 
+        voice = self._voices.get((language or "").lower(), self._voice)
         communicate = edge_tts.Communicate(
             text,
-            self._voice,
+            voice,
             rate=self._rate,
             volume=self._volume,
             pitch=self._pitch,

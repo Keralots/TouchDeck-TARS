@@ -7,33 +7,36 @@ Ordering principle: prove the brain before printing 1.5 kg of PETG.
 Waveshare ESP32-S3-Touch-LCD-1.54 as a complete voice terminal.
 You speak -> dual mics -> Wi-Fi -> VM -> AI -> Wi-Fi -> speaker.
 
-- [x] `tars-gateway`: protocol, session, providers, memory, persona
+- [x] `tars-gateway`: protocol, session, providers, memory, persona, MCP
 - [x] Fake device for testing without hardware
 - [x] VM `tars-ai` at 192.168.1.10, service under systemd
-- [x] Local Whisper — audio never leaves the LAN
-- [x] Board flashed and pointed at the gateway (see `firmware/README.md`)
-- [x] Real conversations on real hardware, persona intact
-- [x] Latency: 12.3s -> 1.42s to first audio
-- [ ] English firmware (all prebuilts are Chinese; build our own)
+- [x] Board flashed with **our own firmware build** (see `firmware/README.md`)
+- [x] Continuous conversation — no button between turns
+- [x] Bilingual: Polish and English, detected and answered in kind
+- [x] Console-style transcript, no avatar, Polish-capable mono font
+- [x] `server.auth_token` enforced
+- [x] Latency: 12.3s -> ~0.9s to first audio
 - [ ] Voice tuning — raspier and faster, judged through the board's speaker
-- [ ] Wake word
-- [ ] `server.auth_token`
+- [ ] Wake word (still the Chinese `wn9_nihaoxiaozhi`)
+- [ ] Strip the Chinese fonts and emoji from the assets partition
 
-**Cost: 0 zł.** Hardware was all on hand; Groq and Whisper and Piper are free.
+**Cost: 0 zł.** Hardware was on hand; Groq, Whisper and Piper are free.
 
 ### Measured latency budget
 
 | Stage | Time | Notes |
 |---|---|---|
-| ASR (`base.en`, int8, local) | 0.72s | the largest remaining piece |
-| LLM first token (Groq qwen3.8-27b) | 0.60s | was 8.63s on an overloaded Gemini alias |
-| TTS + ffmpeg (Piper, local) | 0.09s | was ~1.5s over the network |
-| **to first audio** | **1.42s** | |
+| ASR — Groq `whisper-large-v3-turbo` | 0.19s | faster *and* more accurate than local `base.en` |
+| LLM — Groq `qwen/qwen3.8-27b` | 0.3-0.6s | chosen for character over obedience |
+| TTS — local Piper | 0.09s | never leaves the LAN |
+| **to first audio** | **~0.9s** | |
 
-Everything here was measured, never assumed. Each of the three had a surprise
-in it: the Gemini alias silently pointed at an overloaded model, Edge TTS
-renders at 24 kHz and broke a pitch filter that assumed 16 kHz, and Whisper's
-`small.en` cost 3x `base.en` for one preposition of accuracy.
+Everything here was measured, never assumed. Each stage had a surprise in it:
+a `-latest` model alias silently pointed at an overloaded model, Edge TTS
+renders at 24 kHz and broke a pitch filter that assumed 16 kHz, Whisper's
+`small.en` cost 3x `base.en` for one preposition, and Groq reports languages as
+"english" where faster-whisper says "en" -- which would have had a Polish reply
+read aloud by an American voice.
 
 ## Stage 2 — the face
 

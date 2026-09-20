@@ -53,3 +53,18 @@ def test_polish_keeps_the_register():
     prompt = Persona(language="pl").system_prompt()
     assert "Reply in Polish" in prompt
     assert "not like a translated" in prompt
+
+
+def test_language_labels_are_normalised():
+    # Groq's verbose_json says "english"; faster-whisper says "en". The voice
+    # map keys on ISO codes, and a mismatch silently picks the wrong voice.
+    from tars.providers.base import Transcript, normalise_language
+
+    assert normalise_language("English") == "en"
+    assert normalise_language("polish") == "pl"
+    assert normalise_language("en-US") == "en"
+    assert normalise_language("pl_PL") == "pl"
+    assert normalise_language("en") == "en"
+    assert normalise_language("") is None
+    assert normalise_language(None) is None
+    assert Transcript("Cześć", "Polish").language == "pl"

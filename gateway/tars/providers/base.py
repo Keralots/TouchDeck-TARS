@@ -15,6 +15,38 @@ from typing import Any
 Message = dict[str, Any]
 
 
+# Providers disagree about how to name a language: Groq's verbose_json says
+# "english", faster-whisper says "en". Everything downstream keys on ISO 639-1,
+# so normalise at the edge -- a mismatch here silently picks the wrong voice,
+# which sounds like a bad accent rather than a bug.
+_LANGUAGE_NAMES = {
+    "english": "en",
+    "polish": "pl",
+    "german": "de",
+    "french": "fr",
+    "spanish": "es",
+    "italian": "it",
+    "ukrainian": "uk",
+    "russian": "ru",
+    "czech": "cs",
+    "slovak": "sk",
+}
+
+
+def normalise_language(value: str | None) -> str | None:
+    """Reduce a provider's language label to an ISO 639-1 code."""
+    if not value:
+        return None
+    cleaned = value.strip().lower()
+    if not cleaned:
+        return None
+    if cleaned in _LANGUAGE_NAMES:
+        return _LANGUAGE_NAMES[cleaned]
+    # "en", "en-US" and "en_US" all mean the same thing to us.
+    code = cleaned.replace("_", "-").split("-")[0]
+    return code if len(code) == 2 else cleaned
+
+
 @dataclass(frozen=True)
 class Transcript:
     """What was said, and which language it was said in.
@@ -25,6 +57,9 @@ class Transcript:
 
     text: str
     language: str | None = None
+
+    def __post_init__(self) -> None:
+        object.__setattr__(self, "language", normalise_language(self.language))
 
     def __bool__(self) -> bool:
         return bool(self.text.strip())

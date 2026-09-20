@@ -159,11 +159,15 @@ def patch_lcd_display(path: Path) -> str:
         lv_obj_set_style_bg_opa(msg_bubble, LV_OPA_TRANSP, 0);
         lv_obj_set_style_text_color(msg_text, lv_color_hex({colour}), 0);
         lv_obj_set_user_data(msg_bubble, (void*)"{role}");
-        lv_obj_set_width(msg_bubble, LV_PCT(100));
+        // Measure the parent's inner width rather than using a percentage:
+        // LV_PCT(100) counts the padding too, so lines overflowed to the right
+        // and the view drifted sideways, clipping the first character.
+        lv_obj_set_width(msg_bubble, lv_obj_get_content_width(content_));
         lv_obj_set_width(msg_text, LV_PCT(100));
         lv_label_set_long_mode(msg_text, LV_LABEL_LONG_WRAP);
         lv_obj_set_height(msg_bubble, LV_SIZE_CONTENT);
-        lv_obj_set_style_flex_grow(msg_bubble, 0, 0);"""
+        lv_obj_set_style_flex_grow(msg_bubble, 0, 0);
+        lv_obj_scroll_to_x(content_, 0, LV_ANIM_OFF);"""
         text = replace_once(text, old, new, f"console styling for {role} lines")
 
     return text

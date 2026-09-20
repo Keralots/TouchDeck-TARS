@@ -16,3 +16,4 @@ dependencies.lock
 .pytest_cache/
 firmware/backup/
 firmware/dist/
+firmware/build/

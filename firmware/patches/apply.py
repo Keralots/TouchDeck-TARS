@@ -173,27 +173,54 @@ def patch_lcd_display(path: Path) -> str:
     return text
 
 
+def patch_wifi_board(path: Path) -> str:
+    """Rebrand the setup access point.
+
+    The board advertises "Xiaozhi-XXXX" when it needs Wi-Fi credentials, and
+    uses the same name as its DHCP hostname. This is our robot, so it should
+    say so on the network.
+    """
+    text = path.read_text(encoding="utf-8")
+    return replace_once(
+        text,
+        '    config.ssid_prefix = "Xiaozhi";',
+        '    config.ssid_prefix = "TARS";',
+        "rebrand the config access point",
+    )
+
+
 def main() -> int:
     if len(sys.argv) != 2:
         print(__doc__)
         return 2
     root = Path(sys.argv[1])
-    target = root / "main" / "display" / "lcd_display.cc"
-    if not target.exists():
-        print(f"not a xiaozhi-esp32 checkout: {target} missing", file=sys.stderr)
-        return 1
+    jobs = (
+        (root / "main" / "display" / "lcd_display.cc", patch_lcd_display),
+        (root / "main" / "boards" / "common" / "wifi_board.cc", patch_wifi_board),
+    )
 
-    try:
-        patched = patch_lcd_display(target)
-    except PatchError as exc:
-        print(f"patch does not fit this version of the file: {exc}", file=sys.stderr)
-        return 1
+    for target, patcher in jobs:
+        if not target.exists():
+            print(f"not a xiaozhi-esp32 checkout: {target} missing", file=sys.stderr)
+            return 1
 
-    if patched == target.read_text(encoding="utf-8"):
-        print("display patches already applied")
-    else:
-        target.write_text(patched, encoding="utf-8")
-        print(f"patched {target}")
+    changed = False
+    for target, patcher in jobs:
+        try:
+            patched = patcher(target)
+        except PatchError as exc:
+            print(
+                f"{target.name}: patch does not fit this version: {exc}",
+                file=sys.stderr,
+            )
+            return 1
+        if patched != target.read_text(encoding="utf-8"):
+            target.write_text(patched, encoding="utf-8")
+            print(f"patched {target}")
+            changed = True
+
+    if not changed:
+        print("patches already applied")
     return 0
 
 

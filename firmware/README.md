@@ -72,15 +72,52 @@ Wi-Fi password in clear text.
 
 To reset the board to a clean config: `esptool erase-region 0x9000 0x4000`.
 
-## Why we will build our own image
+## Building our own image
 
 All 180 prebuilt assets in release v2.5.0 are Chinese — language is a
-compile-time setting, one variant per board. Building ourselves gives English,
-`CONFIG_OTA_URL` baked in so the NVS dance is unnecessary, and the starting
-point for the TARS-specific UI and servo control.
+compile-time setting, one variant per board. `deploy/setup-idf.sh` provisions
+ESP-IDF 6.1 on the VM (Linux builds are markedly faster than Windows ones) and
+`deploy/build-firmware.sh` builds it.
 
-`deploy/setup-idf.sh` provisions ESP-IDF 6.1 on the VM; Linux builds are
-markedly faster than Windows ones.
+Our settings live in `sdkconfig.defaults.tars`, layered on top of the project's
+own defaults so an upstream `git pull` does not collide with them:
+
+| Option | Why |
+|---|---|
+| `BOARD_TYPE_WAVESHARE_ESP32_S3_TOUCH_LCD_1_54` | this board |
+| `LANGUAGE_EN_US` | the published builds are Chinese only |
+| `OTA_URL` | points at the gateway, so a wiped NVS no longer sends the board to the vendor's cloud for activation |
+| `USE_DEVICE_AEC` | echo cancellation on the ES7210 — **see the warning below** |
+| `USE_WECHAT_MESSAGE_STYLE` | scrolling chat log instead of a large emoji face |
+
+The build script verifies each of these survived `set-target` and aborts if one
+did not, rather than quietly producing a Chinese image twenty minutes later.
+
+### USE_DEVICE_AEC changes the conversation protocol
+
+Enabling it does more than clean up echo: the board switches to **realtime**
+mode, streams audio continuously, and **never sends `listen stop`**. A server
+written for the turn-based `auto`/`manual` modes will capture exactly one
+utterance and then go deaf, because nothing ever reopens the capture window.
+`tars/session.py` handles this by segmenting turns itself and reopening capture
+after each reply. Worth the trouble: the result is conversation with no button
+presses between turns.
+
+Whisper also hands back invented punctuation for the silence that realtime mode
+delivers constantly, which the gateway filters — see `is_speech()`.
+
+### The display
+
+`CONFIG_USE_WECHAT_MESSAGE_STYLE` selects an entirely different `SetupUI()` in
+`main/display/lcd_display.cc`: a scrolling message log in `content_` instead of
+the emoji box, keeping the status bar with Wi-Fi, battery and clock. It already
+prunes history at `MAX_MESSAGES` — 40 with PSRAM, 20 without — so a long
+conversation does not grow without bound.
+
+Dark mode does not need a firmware change: `self.screen.set_theme` is an MCP
+tool, and the gateway asserts theme, volume and brightness on every connection
+(`device:` in `config.yaml`). The board persists them, so a stray long-press on
+the volume button no longer leaves it silently muted.
 
 ## Recovery
 

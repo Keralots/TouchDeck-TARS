@@ -22,10 +22,12 @@ NoNewPrivileges=true
 PrivateTmp=true
 ProtectSystem=strict
 ProtectHome=read-only
-# The SQLite memory, and the Whisper weights cache -- faster-whisper downloads
-# models on first use, which a read-only home would turn into a startup crash.
+# Everything the service writes. Both model stores download on first use, and
+# under ProtectHome=read-only that becomes a startup crash rather than a
+# download -- which is exactly how the Polish voice failed to install.
 ReadWritePaths=__REPO_DIR__/gateway/data
 ReadWritePaths=%h/.cache
+ReadWritePaths=%h/piper-voices
 ProtectKernelTunables=true
 ProtectControlGroups=true
 RestrictSUIDSGID=true

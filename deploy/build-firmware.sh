@@ -25,7 +25,11 @@ CONFIG_LANGUAGE_EN_US=y
 CONFIG_OTA_URL="$OTA_URL"
 CONFIG_USE_DEVICE_AEC=y
 CONFIG_USE_WECHAT_MESSAGE_STYLE=y
+CONFIG_LV_FONT_UNSCII_16=y
 EOF
+
+echo "==> applying display patches"
+python3 "$(dirname "$0")/../firmware/patches/apply.py" "$XIAOZHI_DIR"
 
 echo "==> configuration"
 sed 's/^/    /' sdkconfig.defaults.tars

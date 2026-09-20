@@ -12,6 +12,7 @@ import asyncio
 import json
 import logging
 import time
+from datetime import datetime, timedelta
 from http import HTTPStatus
 from typing import Any
 
@@ -113,7 +114,15 @@ class Gateway:
         payload: dict[str, Any] = {
             "server_time": {
                 "timestamp": int(time.time() * 1000),
-                "timezone_offset": -time.timezone // 60,
+                # time.timezone is the standard-time offset and ignores DST,
+                # which would leave the clock on the device an hour out for
+                # half the year. Ask the current local time instead.
+                "timezone_offset": int(
+                    (
+                        datetime.now().astimezone().utcoffset() or timedelta()
+                    ).total_seconds()
+                    // 60
+                ),
             },
             "firmware": {"version": current, "url": ""},
             "websocket": {

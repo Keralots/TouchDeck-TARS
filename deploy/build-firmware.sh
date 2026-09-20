@@ -24,6 +24,7 @@ CONFIG_BOARD_TYPE_WAVESHARE_ESP32_S3_TOUCH_LCD_1_54=y
 CONFIG_LANGUAGE_EN_US=y
 CONFIG_OTA_URL="$OTA_URL"
 CONFIG_USE_DEVICE_AEC=y
+CONFIG_USE_WECHAT_MESSAGE_STYLE=y
 EOF
 
 echo "==> configuration"
@@ -42,7 +43,7 @@ echo "==> verifying our settings survived"
 for expected in \
   'CONFIG_BOARD_TYPE_WAVESHARE_ESP32_S3_TOUCH_LCD_1_54=y' \
   'CONFIG_LANGUAGE_EN_US=y' \
-  "CONFIG_OTA_URL=\"$OTA_URL\""
+  "CONFIG_OTA_URL=\"$OTA_URL\""   'CONFIG_USE_WECHAT_MESSAGE_STYLE=y'
 do
   if grep -qxF "$expected" sdkconfig; then
     echo "    ok   $expected"

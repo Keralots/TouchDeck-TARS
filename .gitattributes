@@ -1,0 +1,4 @@
+# The gateway runs on Linux; CRLF would break the shell scripts.
+* text=auto eol=lf
+*.png binary
+*.jpg binary

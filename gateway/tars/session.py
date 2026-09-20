@@ -14,6 +14,8 @@ import time
 import uuid
 from typing import Any
 
+from websockets.exceptions import ConnectionClosed
+
 from . import protocol
 from .audio import VoiceEffects, iter_frames, rms_dbfs, transcode
 from .config import Config
@@ -73,6 +75,7 @@ class Session:
         self._utterance = bytearray()
         self._silent_frames = 0
         self._reply_task: asyncio.Task[None] | None = None
+        self._first_audio_at: float | None = None
 
     # ---------------------------------------------------------------- lifecycle
 
@@ -83,6 +86,10 @@ class Session:
                     await self._on_binary(message)
                 else:
                     await self._on_text(message)
+        except ConnectionClosed as exc:
+            # The board drops the socket without a close frame when a session
+            # ends. That is ordinary, not a fault -- do not dress it up as one.
+            log.info("[%s] audio channel closed (%s)", self.device_id, exc.__class__.__name__)
         finally:
             await self.close()
 
@@ -237,6 +244,7 @@ class Session:
         spoken: list[str] = []
         emotion_sent = False
         buffer = ""
+        self._first_audio_at = None
 
         try:
             async for delta in self._llm.complete(messages):
@@ -276,9 +284,15 @@ class Session:
         reply = " ".join(spoken).strip()
         if reply:
             await self._memory.append(self.device_id, "assistant", reply)
+            to_first = (
+                f"{self._first_audio_at - started:.2f}s"
+                if self._first_audio_at
+                else "n/a"
+            )
             log.info(
-                "[%s] replied in %.2fs: %s",
+                "[%s] first audio %s, done %.2fs: %s",
                 self.device_id,
+                to_first,
                 time.monotonic() - started,
                 reply,
             )
@@ -329,6 +343,8 @@ class Session:
         for index, frame in enumerate(iter_frames(pcm, frame_bytes)):
             packet = self._encoder.encode(frame)
             await self.websocket.send(packet)
+            if self._first_audio_at is None:
+                self._first_audio_at = time.monotonic()
             if index < prime:
                 deadline = time.monotonic()
                 continue

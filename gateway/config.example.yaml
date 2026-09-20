@@ -14,8 +14,9 @@ server:
 audio:
   # What the device sends us.
   input_sample_rate: 16000
-  # What we send back. The device resamples if these differ.
-  output_sample_rate: 16000
+  # What we send back. Edge TTS renders at 24 kHz and the board's I2S output
+  # runs at 24 kHz, so matching here drops two resampling stages from the path.
+  output_sample_rate: 24000
   frame_duration_ms: 60
   # Trailing silence is normal after device VAD closes; trim it before ASR.
   max_utterance_seconds: 30

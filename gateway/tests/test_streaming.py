@@ -43,5 +43,13 @@ def test_effects_disabled_yields_no_filter():
 def test_pitch_shift_corrects_tempo():
     chain = VoiceEffects(pitch_scale=0.5).filter_chain(16000)
     assert "asetrate=8000" in chain
-    assert "aresample=16000" in chain
     assert "atempo=2.000000" in chain
+
+
+def test_rate_is_normalised_before_pitch_shift():
+    # asetrate reinterprets the incoming rate, so a source at some other rate
+    # (Edge TTS delivers 24 kHz) must be resampled before it, not after.
+    chain = VoiceEffects(pitch_scale=0.93).filter_chain(16000)
+    stages = chain.split(",")
+    assert stages[0] == "aresample=16000"
+    assert stages[1].startswith("asetrate=")

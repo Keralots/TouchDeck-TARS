@@ -41,8 +41,13 @@ class VoiceEffects:
             return None
         stages: list[str] = []
         if abs(self.pitch_scale - 1.0) > 1e-3:
+            # asetrate reinterprets whatever rate the decoder hands us, so the
+            # stream must be normalised first. Without this, Edge TTS at 24 kHz
+            # gets stretched by 24000/(16000*pitch) instead of 1/pitch -- half
+            # again too slow, and it still sounds plausible enough to miss.
             shifted = int(sample_rate * self.pitch_scale)
             stages += [
+                f"aresample={sample_rate}",
                 f"asetrate={shifted}",
                 f"aresample={sample_rate}",
                 f"atempo={1.0 / self.pitch_scale:.6f}",

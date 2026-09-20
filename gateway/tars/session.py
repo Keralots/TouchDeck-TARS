@@ -32,8 +32,12 @@ _MIN_SENTENCE_CHARS = 12
 # Fallback end-of-utterance detection, used only if the device never sends
 # "listen stop" (continuously streaming boards). Below this level a frame
 # counts as silence.
+#
+# This is a safety net, not the primary mechanism: the board runs ESP-SR's VAD
+# and closes the turn itself. Set it long enough to sit through the pause
+# between two sentences -- at 720 ms it cut people off mid-question.
 _SILENCE_DBFS = -45.0
-_SILENCE_FRAMES_TO_CLOSE = 12  # ~720 ms at 60 ms frames
+_SILENCE_FRAMES_TO_CLOSE = 25  # ~1.5 s at 60 ms frames
 
 
 class Session:

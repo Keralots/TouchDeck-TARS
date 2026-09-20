@@ -95,12 +95,24 @@ class McpClient:
         )
         return result or {}
 
-    async def list_tools(self) -> dict[str, dict[str, Any]]:
-        """Fetch the device's tools, following pagination to the end."""
+    async def list_tools(
+        self, with_user_tools: bool = True
+    ) -> dict[str, dict[str, Any]]:
+        """Fetch the device's tools, following pagination to the end.
+
+        Tools the firmware marks `[user]` -- reboot, screen snapshot, firmware
+        upgrade -- are hidden unless `withUserTools` is set. We want the
+        snapshot for iterating on the display, so ask for them.
+        """
         self.tools = {}
         cursor: str | None = None
         while True:
-            params = {"cursor": cursor} if cursor else None
+            params: dict[str, Any] = {}
+            if cursor:
+                params["cursor"] = cursor
+            if with_user_tools:
+                params["withUserTools"] = True
+            params = params or None
             result = await self.request("tools/list", params) or {}
             for tool in result.get("tools") or []:
                 name = tool.get("name")

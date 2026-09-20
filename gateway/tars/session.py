@@ -380,6 +380,12 @@ class Session:
                 else "n/a",
             )
 
+    async def take_snapshot(self, upload_url: str, quality: int = 80) -> None:
+        """Ask the board to JPEG its screen and POST it to us."""
+        await self._mcp.call(
+            "self.screen.snapshot", {"url": upload_url, "quality": quality}
+        )
+
     def _resume_listening(self) -> None:
         """Reopen capture after speaking, in realtime mode.
 

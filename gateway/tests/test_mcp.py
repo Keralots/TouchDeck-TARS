@@ -70,7 +70,29 @@ async def test_tools_list_follows_pagination():
         "jsonrpc": "2.0", "id": sent[1]["id"], "result": {"tools": [{"name": "b"}]},
     })
     assert sorted(await task) == ["a", "b"]
-    assert sent[1]["params"] == {"cursor": "more"}
+    assert sent[1]["params"]["cursor"] == "more"
+
+
+@pytest.mark.asyncio
+async def test_user_only_tools_are_requested():
+    # self.screen.snapshot is marked [user] in the firmware and is hidden
+    # unless withUserTools is set; we want it for iterating on the display.
+    client, sent = make_client()
+    task = asyncio.create_task(client.list_tools())
+    await asyncio.sleep(0)
+    assert sent[0]["params"]["withUserTools"] is True
+    client.handle({"jsonrpc": "2.0", "id": sent[0]["id"], "result": {"tools": []}})
+    await task
+
+
+@pytest.mark.asyncio
+async def test_user_tools_can_be_left_out():
+    client, sent = make_client()
+    task = asyncio.create_task(client.list_tools(with_user_tools=False))
+    await asyncio.sleep(0)
+    assert sent[0].get("params") is None
+    client.handle({"jsonrpc": "2.0", "id": sent[0]["id"], "result": {"tools": []}})
+    await task
 
 
 @pytest.mark.asyncio

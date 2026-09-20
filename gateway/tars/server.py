@@ -14,6 +14,7 @@ import logging
 import time
 from datetime import datetime, timedelta
 from http import HTTPStatus
+from pathlib import Path
 from typing import Any
 
 from aiohttp import web
@@ -45,6 +46,7 @@ class Gateway:
         self.llm = build_llm(config.llm)
         self.tts = build_tts(config.tts)
         self._sessions: dict[str, Session] = {}
+        self._last_snapshot: Path | None = None
 
     # --------------------------------------------------------------- websocket
 
@@ -135,6 +137,60 @@ class Gateway:
 
         return web.json_response(payload)
 
+    # ------------------------------------------------------------- snapshots
+
+    def _snapshot_dir(self) -> Path:
+        path = self.config.resolve("data/snapshots")
+        path.mkdir(parents=True, exist_ok=True)
+        return path
+
+    async def _handle_snapshot_upload(self, request: web.Request) -> web.Response:
+        """Receive a JPEG the board pushed after `self.screen.snapshot`."""
+        target = self._snapshot_dir() / f"{int(time.time())}.jpg"
+        written = 0
+        with target.open("wb") as handle:
+            reader = await request.multipart()
+            while (part := await reader.next()) is not None:
+                while chunk := await part.read_chunk():
+                    handle.write(chunk)
+                    written += len(chunk)
+
+        if not written:
+            target.unlink(missing_ok=True)
+            return web.json_response({"error": "empty upload"}, status=400)
+
+        self._last_snapshot = target
+        log.info("screen snapshot: %s (%d bytes)", target, written)
+        return web.json_response({"saved": target.name, "bytes": written})
+
+    async def _handle_snapshot_trigger(self, request: web.Request) -> web.Response:
+        """Ask a connected board to photograph its own screen.
+
+        Cheaper than asking a human to point a phone at it, and the only way to
+        iterate on the display without being in the room.
+        """
+        if not self._sessions:
+            return web.json_response({"error": "no device connected"}, status=409)
+
+        device_id = request.query.get("device") or next(iter(self._sessions))
+        session = self._sessions.get(device_id)
+        if session is None:
+            return web.json_response({"error": f"no session for {device_id}"}, status=404)
+
+        upload_url = (
+            f"http://{self.config.server.public_host}:"
+            f"{self.config.server.http_port}/snapshot"
+        )
+        before = self._last_snapshot
+        try:
+            await session.take_snapshot(upload_url, int(request.query.get("quality", 80)))
+        except Exception as exc:
+            return web.json_response({"error": str(exc)}, status=502)
+
+        if self._last_snapshot is None or self._last_snapshot == before:
+            return web.json_response({"error": "device reported success but sent nothing"}, status=502)
+        return web.json_response({"saved": str(self._last_snapshot)})
+
     async def _handle_health(self, _: web.Request) -> web.Response:
         return web.json_response(
             {
@@ -159,6 +215,8 @@ class Gateway:
         for path in (OTA_PATH, OTA_PATH.rstrip("/")):
             app.router.add_post(path, self._handle_ota)
             app.router.add_get(path, self._handle_ota)
+        app.router.add_post("/snapshot", self._handle_snapshot_upload)
+        app.router.add_post("/debug/snapshot", self._handle_snapshot_trigger)
         app.router.add_get("/health", self._handle_health)
 
         runner = web.AppRunner(app)

@@ -55,31 +55,52 @@ asr:
 
 llm:
   provider: openai_compatible
-  # Gemini speaks OpenAI's dialect at this endpoint and has a free tier.
-  base_url: https://generativelanguage.googleapis.com/v1beta/openai
-  api_key: ${GEMINI_API_KEY}
-  # Pinned deliberately. The gemini-flash-latest alias measured 0.92s to first
-  # token one hour and 4.50s the next, while this pin held at 1.19s -- the
-  # alias points at whatever is newest, including whatever is overloaded.
-  model: gemini-3.6-flash
+  # Groq runs these on its own silicon; first token measured at 0.14-0.6s here
+  # against 1.4s for Gemini, and it is the same OpenAI dialect.
+  base_url: https://api.groq.com/openai/v1
+  api_key: ${GROQ_API_KEY}
+  # Chosen for character over obedience. Measured on three probe prompts:
+  #   qwen3.8-27b      0.35-0.61s  best voice, occasionally confabulates
+  #   gpt-oss-120b     0.42-0.52s  most literal, flattest
+  #   gpt-oss-20b      0.23-0.38s  recites its own system prompt -- unusable
+  model: qwen/qwen3.8-27b
   max_tokens: 400
   temperature: 0.8
   extra_params:
-    # Newer flash models think before answering unless told not to. For
-    # dialogue that is dead air: 3.03s to first token with thinking, 0.92s
-    # without, for replies of the same quality.
-    reasoning_effort: none
+    # Groq rejects "none" on these models. At "low" the persona's humour and
+    # honesty settings are respected; at "none" qwen ignored them.
+    reasoning_effort: low
+
+  # Alternative: Gemini's free tier. Pin the model -- the gemini-flash-latest
+  # alias measured 0.92s one hour and 8.63s the next, with 503s under it.
+  # base_url: https://generativelanguage.googleapis.com/v1beta/openai
+  # api_key: ${GEMINI_API_KEY}
+  # model: gemini-3.6-flash
+  # extra_params:
+  #   reasoning_effort: none
 
 tts:
-  provider: edge
-  # Deep, dry, American. The closest stock voice to Bill Irwin's delivery.
-  voice: en-US-AndrewNeural
-  rate: "-4%"
-  # Post-processing pushes the stock voice toward the film. Requires ffmpeg.
+  # Local, so speech never waits on a network round trip. Needs the tts-local
+  # extra; the voice model downloads on first use.
+  # Measured here: ryan-medium 0.20s, alan-medium 0.29s, ryan-high 1.23s for a
+  # 3.9s line -- high is not worth 3x the time through a small speaker.
+  provider: piper
+  voice: en_US-ryan-medium
+  # Below 1.0 speaks faster. Piper's own rate control beats resampling later.
+  length_scale: 0.95
+
+  # Alternative: Microsoft's cloud voices. No local model exists for these.
+  # provider: edge
+  # voice: en-US-AndrewNeural
+  # rate: "-4%"
+
+  # Post-processing pushes a stock voice toward the film. Requires ffmpeg.
   effects:
     enabled: true
-    pitch_scale: 0.93      # <1 lowers pitch; tempo is corrected back
+    pitch_scale: 0.93      # <1 lowers pitch and formants; tempo is corrected
     drive: 1.4             # soft compression, adds chest and presence
+    exciter: 0.0           # high harmonics -- metallic edge, raise for rasp
+    rasp: 0.0              # quantisation grit; past ~0.3 words start to fray
     highpass_hz: 80
     lowpass_hz: 7600
 

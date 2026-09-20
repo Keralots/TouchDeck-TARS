@@ -61,6 +61,16 @@ def build_tts(cfg: ProviderConfig) -> TTSProvider:
             volume=cfg.get("volume", "+0%"),
             pitch=cfg.get("pitch", "+0Hz"),
         )
+    if cfg.provider == "piper":
+        from .tts_piper import PiperTTS
+
+        return PiperTTS(
+            voice=cfg.get("voice", "en_US-ryan-medium"),
+            voice_dir=cfg.get("voice_dir"),
+            length_scale=cfg.get("length_scale"),
+            noise_scale=cfg.get("noise_scale"),
+            noise_w_scale=cfg.get("noise_w_scale"),
+        )
     raise ConfigError(f"unknown tts provider: {cfg.provider}")
 
 

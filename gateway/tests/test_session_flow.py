@@ -233,6 +233,12 @@ async def test_realtime_mode_keeps_listening_after_a_reply(wired):
     await session._finalize_utterance()
     await session._reply_task
 
+    # Capture comes back on its own, but only once playback has drained.
+    session._speech_ends_at = 0.0
+    for _ in range(40):
+        if session._listening:
+            break
+        await asyncio.sleep(0.05)
     assert session._listening is True
     assert session._mode == "realtime"
 
@@ -252,3 +258,53 @@ async def test_turn_based_mode_waits_for_the_board(wired):
 
     # The board sends its own listen start for the next turn.
     assert session._listening is False
+
+
+@pytest.mark.asyncio
+async def test_capture_reopens_only_after_playback_drains(wired, monkeypatch):
+    # TARS was transcribing his own voice: capture reopened at "tts stop",
+    # while the board still had buffered audio to play, and Whisper turned the
+    # tail into "Oh." -- which started another turn, and another.
+    session, _, _, _, _, _ = wired
+    await session._on_text(json.dumps({"type": "hello", "version": 1}))
+    await session._on_text(
+        json.dumps({"type": "listen", "state": "start", "mode": "realtime"})
+    )
+    frame = b"\x40\x10" * (FRAME_BYTES // 2)
+    for _ in range(34):
+        await session._on_binary(frame)
+    await session._finalize_utterance()
+    await session._reply_task
+
+    # The reply is still playing, so the microphone must stay shut.
+    assert session._listening is False
+    assert session._speech_ends_at > 0
+
+    # Once it has drained, capture comes back on its own.
+    session._speech_ends_at = 0.0
+    await asyncio.sleep(0.05)
+    for _ in range(40):
+        if session._listening:
+            break
+        await asyncio.sleep(0.05)
+    assert session._listening is True
+
+
+@pytest.mark.asyncio
+async def test_noise_without_speech_is_not_a_turn(wired):
+    # A couple of loud frames are room noise, not an utterance; without this
+    # guard Whisper invents words to fill them.
+    session, socket, _, _, _, _ = wired
+    await session._on_text(json.dumps({"type": "hello", "version": 1}))
+    await session._on_text(json.dumps({"type": "listen", "state": "start"}))
+
+    loud = b"\x40\x10" * (FRAME_BYTES // 2)
+    quiet = b"\x00" * FRAME_BYTES
+    for _ in range(3):
+        await session._on_binary(loud)
+    for _ in range(30):
+        await session._on_binary(quiet)
+    await session._on_text(json.dumps({"type": "listen", "state": "stop"}))
+
+    assert session._reply_task is None
+    assert not any(m["type"] == "stt" for m in socket.texts())

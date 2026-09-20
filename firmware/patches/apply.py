@@ -65,7 +65,23 @@ def patch_lcd_display(path: Path) -> str:
         "keep the logo hidden on clear",
     )
 
-    # 3. Flatten the bubble into a console line and label the speaker in text.
+    # 3. SetEmotion lives outside the #if and un-hides the avatar every time an
+    #    emotion arrives, so hiding it once during setup is not enough.
+    text = replace_once(
+        text,
+        """void LcdDisplay::SetEmotion(const char* emotion) {
+    if (!setup_ui_called_) {""",
+        """void LcdDisplay::SetEmotion(const char* emotion) {
+    // TARS: no avatar. The gateway still sends emotions -- they drive nothing
+    // on screen, and this is where the face would otherwise come back.
+    (void)emotion;
+    return;
+
+    if (!setup_ui_called_) {""",
+        "disable the emotion avatar",
+    )
+
+    # 4. Flatten the bubble into a console line and label the speaker in text.
     text = replace_once(
         text,
         """    // Create a message bubble
@@ -107,7 +123,7 @@ def patch_lcd_display(path: Path) -> str:
         "flatten the message bubble",
     )
 
-    # 4. Console colours, full width, no coloured backgrounds, all left-aligned.
+    # 5. Console colours, full width, no coloured backgrounds, all left-aligned.
     for role, colour in (
         ("user", USER_COLOUR),
         ("assistant", ASSISTANT_COLOUR),

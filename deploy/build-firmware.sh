@@ -59,7 +59,9 @@ do
 done
 
 echo "==> building (this takes a while on first run)"
-idf.py build
+# Run below the gateway's priority: a build should never make TARS stutter
+# mid-conversation on the same box.
+nice -n 15 idf.py build
 
 mkdir -p "$OUT_DIR"
 idf.py merge-bin -o "$OUT_DIR/tars-merged.bin"

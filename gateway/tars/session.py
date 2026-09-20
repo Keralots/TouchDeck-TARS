@@ -45,6 +45,16 @@ _MIN_SENTENCE_CHARS = 12
 _SILENCE_DBFS = -45.0
 _SILENCE_FRAMES_TO_CLOSE = 25  # ~1.5 s at 60 ms frames
 
+# An utterance must contain this much actual voice before it is worth
+# transcribing. Without it, a couple of noisy frames become a turn, and Whisper
+# obligingly invents words to fill them.
+_MIN_VOICED_FRAMES = 6  # ~360 ms of speech-level audio
+
+# How long the board keeps playing after we send our last frame. We pace the
+# downlink in real time, but the device still has a buffer, and reopening the
+# microphone into it means TARS transcribes his own voice.
+_PLAYBACK_DRAIN_S = 0.8
+
 
 class Session:
     def __init__(
@@ -83,7 +93,9 @@ class Session:
         self._mode = "auto"
         self._utterance = bytearray()
         self._silent_frames = 0
+        self._voiced_frames = 0
         self._dropped_frames = 0
+        self._speech_ends_at = 0.0
         self._reply_task: asyncio.Task[None] | None = None
         self._first_audio_at: float | None = None
         self._mcp = McpClient(self._send_mcp, label=device_id)
@@ -253,20 +265,34 @@ class Session:
         captured_enough = len(self._utterance) > self.config.audio.input_sample_rate
         if rms_dbfs(pcm) < _SILENCE_DBFS:
             self._silent_frames += 1
-            if self._silent_frames >= _SILENCE_FRAMES_TO_CLOSE and captured_enough:
+            heard_speech = self._voiced_frames >= _MIN_VOICED_FRAMES
+            if (
+                self._silent_frames >= _SILENCE_FRAMES_TO_CLOSE
+                and captured_enough
+                and heard_speech
+            ):
                 log.debug("[%s] closing utterance on silence", self.device_id)
                 self._listening = False
                 await self._finalize_utterance()
         else:
             self._silent_frames = 0
+            self._voiced_frames += 1
 
     # ---------------------------------------------------------------- pipeline
 
     async def _finalize_utterance(self) -> None:
+        # Starting a reply always closes capture, whoever asked for it. The
+        # realtime path reopens it once playback has drained.
+        self._listening = False
         pcm = bytes(self._utterance)
+        voiced = self._voiced_frames
         self._utterance.clear()
         self._silent_frames = 0
+        self._voiced_frames = 0
         if len(pcm) < self.config.audio.input_sample_rate:  # under 0.5 s
+            return
+        if voiced < _MIN_VOICED_FRAMES:
+            log.debug("[%s] only %d voiced frames, ignoring", self.device_id, voiced)
             return
 
         self._cancel_reply()
@@ -391,11 +417,23 @@ class Session:
 
         Turn-based modes get a fresh `listen start` from the board; realtime
         never closed the stream, so nobody else will turn it back on.
+
+        Deferred until the speaker has actually gone quiet. Reopening at
+        `tts stop` -- when the last frame is merely *sent* -- puts the
+        microphone back into the tail of TARS's own reply, which comes back as
+        "Oh." or "Thank you." and starts another turn.
         """
         if self._mode != "realtime":
             return
+        asyncio.create_task(self._resume_after_playback())
+
+    async def _resume_after_playback(self) -> None:
+        delay = self._speech_ends_at + _PLAYBACK_DRAIN_S - time.monotonic()
+        if delay > 0:
+            await asyncio.sleep(delay)
         self._utterance.clear()
         self._silent_frames = 0
+        self._voiced_frames = 0
         self._dropped_frames = 0
         self._listening = True
         log.debug("[%s] realtime: listening again", self.device_id)
@@ -442,6 +480,11 @@ class Session:
         frame_bytes = self.config.audio.output_frame_samples * 2
         prime = 3
         deadline = time.monotonic()
+
+        # Playback continues past the last send by roughly the device's buffer.
+        self._speech_ends_at = max(self._speech_ends_at, time.monotonic()) + len(
+            pcm
+        ) / (self.config.audio.output_sample_rate * 2)
 
         for index, frame in enumerate(iter_frames(pcm, frame_bytes)):
             packet = self._encoder.encode(frame)

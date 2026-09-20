@@ -6,15 +6,21 @@ generous enough for a household robot. Ollama and OpenAI work unchanged.
 
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
 from collections.abc import AsyncIterator
+from typing import Any
 
 import aiohttp
 
 from .base import LLMProvider, Message, ProviderUnavailable
 
 log = logging.getLogger(__name__)
+
+
+class _Overloaded(Exception):
+    """A transient 429/503 from the provider, worth one more try."""
 
 
 class OpenAICompatibleLLM(LLMProvider):
@@ -27,6 +33,8 @@ class OpenAICompatibleLLM(LLMProvider):
         max_tokens: int = 400,
         timeout: float = 60.0,
         extra_params: dict[str, Any] | None = None,
+        retries: int = 2,
+        retry_delay: float = 0.5,
     ) -> None:
         self._url = base_url.rstrip("/") + "/chat/completions"
         self._model = model
@@ -36,6 +44,8 @@ class OpenAICompatibleLLM(LLMProvider):
         # Vendor-specific knobs, e.g. reasoning_effort to stop newer Gemini
         # flash models thinking before every line of dialogue.
         self._extra_params = dict(extra_params or {})
+        self._retries = retries
+        self._retry_delay = retry_delay
         self._timeout = aiohttp.ClientTimeout(total=timeout, sock_read=30)
         self._session: aiohttp.ClientSession | None = None
 
@@ -58,9 +68,29 @@ class OpenAICompatibleLLM(LLMProvider):
             "stream": True,
             **self._extra_params,
         }
+        # Free tiers return 429/503 under load. Retrying is only safe before the
+        # first token, since after that the caller has already spoken part of
+        # the reply and a second attempt would repeat it.
+        for attempt in range(self._retries + 1):
+            try:
+                async for delta in self._attempt(body):
+                    yield delta
+                return
+            except _Overloaded as exc:
+                if attempt == self._retries:
+                    raise ProviderUnavailable(str(exc)) from exc
+                delay = self._retry_delay * (2**attempt)
+                log.warning("LLM overloaded (%s); retrying in %.1fs", exc, delay)
+                await asyncio.sleep(delay)
+
+    async def _attempt(self, body: dict[str, Any]) -> AsyncIterator[str]:
+        started = False
         try:
             session = await self._http()
             async with session.post(self._url, json=body) as response:
+                if response.status in (429, 503):
+                    detail = await response.text()
+                    raise _Overloaded(f"{response.status}: {detail[:160]}")
                 if response.status != 200:
                     detail = await response.text()
                     raise ProviderUnavailable(
@@ -83,9 +113,12 @@ class OpenAICompatibleLLM(LLMProvider):
                         continue
                     delta = (choices[0].get("delta") or {}).get("content")
                     if delta:
+                        started = True
                         yield delta
         except aiohttp.ClientError as exc:
-            raise ProviderUnavailable(f"LLM transport failure: {exc}") from exc
+            if started:
+                raise ProviderUnavailable(f"LLM stream broke: {exc}") from exc
+            raise _Overloaded(f"transport failure: {exc}") from exc
 
     async def aclose(self) -> None:
         if self._session and not self._session.closed:

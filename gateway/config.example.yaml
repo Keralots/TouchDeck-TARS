@@ -58,10 +58,10 @@ llm:
   # Gemini speaks OpenAI's dialect at this endpoint and has a free tier.
   base_url: https://generativelanguage.googleapis.com/v1beta/openai
   api_key: ${GEMINI_API_KEY}
-  # A moving alias: fastest today, but Google can change what it points at.
-  # Pin to gemini-3.6-flash for stability -- measured 1.31s vs 0.92s to first
-  # token, which is the price of not being surprised one morning.
-  model: gemini-flash-latest
+  # Pinned deliberately. The gemini-flash-latest alias measured 0.92s to first
+  # token one hour and 4.50s the next, while this pin held at 1.19s -- the
+  # alias points at whatever is newest, including whatever is overloaded.
+  model: gemini-3.6-flash
   max_tokens: 400
   temperature: 0.8
   extra_params:

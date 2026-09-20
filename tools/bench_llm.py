@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+import os
 import sys
 import time
 from pathlib import Path
@@ -55,9 +56,28 @@ async def main() -> int:
         help="reasoning_effort values; 'default' sends the field at all",
     )
     parser.add_argument("--runs", type=int, default=2)
+    parser.add_argument(
+        "--base-url",
+        default=None,
+        help="override the endpoint, e.g. https://api.groq.com/openai/v1",
+    )
+    parser.add_argument(
+        "--api-key-env",
+        default=None,
+        help="environment variable holding the key for --base-url",
+    )
     args = parser.parse_args()
 
     config = Config.load(args.config)
+    base_url = args.base_url or config.llm.require("base_url")
+    api_key = (
+        os.environ.get(args.api_key_env)
+        if args.api_key_env
+        else config.llm.get("api_key")
+    )
+    if args.api_key_env and not api_key:
+        print(f"{args.api_key_env} is not set in the environment")
+        return 1
     persona = Persona(
         name=config.persona.name,
         humor=config.persona.humor,
@@ -76,12 +96,13 @@ async def main() -> int:
             error = None
             for _ in range(args.runs):
                 llm = OpenAICompatibleLLM(
-                    base_url=config.llm.require("base_url"),
+                    base_url=base_url,
                     model=model,
-                    api_key=config.llm.get("api_key"),
+                    api_key=api_key,
                     temperature=config.llm.get("temperature", 0.8),
                     max_tokens=config.llm.get("max_tokens", 400),
                     extra_params=extra,
+                    retries=0,
                 )
                 try:
                     first, total, text = await measure(llm, persona)

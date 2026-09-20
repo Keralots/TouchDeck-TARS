@@ -26,8 +26,10 @@ ProtectHome=read-only
 # under ProtectHome=read-only that becomes a startup crash rather than a
 # download -- which is exactly how the Polish voice failed to install.
 ReadWritePaths=__REPO_DIR__/gateway/data
-ReadWritePaths=%h/.cache
-ReadWritePaths=%h/piper-voices
+# Not %h: in a system service that is the manager's home (/root), not the
+# User='s, so these have to be spelled out.
+ReadWritePaths=__HOME__/.cache
+ReadWritePaths=__HOME__/piper-voices
 ProtectKernelTunables=true
 ProtectControlGroups=true
 RestrictSUIDSGID=true

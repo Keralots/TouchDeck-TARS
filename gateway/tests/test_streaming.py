@@ -1,5 +1,5 @@
 from tars.audio import VoiceEffects, iter_frames
-from tars.session import _drain_sentences, _first_chunk
+from tars.session import _drain_sentences, _first_chunk, is_speech
 
 
 def test_incomplete_sentence_is_held_back():
@@ -75,3 +75,20 @@ def test_short_opening_sentence_falls_through_to_the_sentence_splitter():
     # Below the clause threshold, but a complete sentence the normal path emits.
     assert _first_chunk("Ninety percent. That leaves ten")[0] == ""
     assert _drain_sentences("Ninety percent. That leaves ten")[0] == ["Ninety percent."]
+
+
+def test_punctuation_only_transcripts_are_not_speech():
+    # Whisper answers silence with invented punctuation, which in realtime mode
+    # arrives constantly and gets answered as if someone had spoken.
+    for junk in (".", "..", " . ", "?", "!!!", "", "   ", "-"):
+        assert is_speech(junk) is False
+
+
+def test_stock_hallucinations_are_rejected():
+    assert is_speech("Thank you.") is False
+    assert is_speech("thanks for watching!") is False
+
+
+def test_short_real_answers_survive():
+    for real in ("Oh.", "No.", "Yes", "42", "Stop.", "TARS?"):
+        assert is_speech(real) is True

@@ -39,6 +39,9 @@ _MIN_SENTENCE_CHARS = 12
 # This is a safety net, not the primary mechanism: the board runs ESP-SR's VAD
 # and closes the turn itself. Set it long enough to sit through the pause
 # between two sentences -- at 720 ms it cut people off mid-question.
+# Whisper does not return an empty string for silence -- it invents plausible
+# filler. A lone "." or "Thank you." is the model guessing, not the user
+# speaking, and in realtime mode we hand it silence constantly.
 _SILENCE_DBFS = -45.0
 _SILENCE_FRAMES_TO_CLOSE = 25  # ~1.5 s at 60 ms frames
 
@@ -280,8 +283,8 @@ class Session:
             await self._say_fallback("My ears are offline. Check the ASR service.")
             return
 
-        if not text:
-            log.debug("[%s] empty transcription, ignoring", self.device_id)
+        if not is_speech(text):
+            log.debug("[%s] discarding non-speech transcript %r", self.device_id, text)
             return
 
         log.info(
@@ -454,6 +457,27 @@ class Session:
 
 _CLAUSE_END = re.compile(r"(?<=[,;:.!?])\s")
 _MIN_FIRST_CHUNK = 20
+
+
+_HALLUCINATIONS = {
+    "thank you.", "thanks for watching!", "you", "bye.", "thank you very much.",
+    "please subscribe.", "okay.", "mm-hmm.", "uh.", "um.",
+}
+
+
+def is_speech(text: str) -> bool:
+    """Decide whether a transcript is worth answering.
+
+    Whisper fills silence with punctuation and stock phrases from its training
+    data. Requiring at least one letter or digit kills the punctuation case;
+    the phrase list covers the handful it reaches for most often.
+    """
+    cleaned = text.strip()
+    if not cleaned:
+        return False
+    if not any(char.isalnum() for char in cleaned):
+        return False
+    return cleaned.lower() not in _HALLUCINATIONS
 
 
 def _first_chunk(buffer: str) -> tuple[str, str]:

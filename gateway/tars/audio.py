@@ -35,6 +35,12 @@ class VoiceEffects:
     drive: float = 1.4
     highpass_hz: int = 80
     lowpass_hz: int = 7600
+    # Grit. Pitch alone makes a voice big and smooth; the film's TARS has an
+    # edge to it. `exciter` adds high harmonics (presence, a metallic rasp),
+    # `rasp` mixes in quantisation noise. Both are easy to overdo -- past about
+    # 0.3 rasp the words start to fray.
+    exciter: float = 0.0
+    rasp: float = 0.0
 
     def filter_chain(self, sample_rate: int) -> str | None:
         if not self.enabled:
@@ -52,6 +58,14 @@ class VoiceEffects:
                 f"aresample={sample_rate}",
                 f"atempo={1.0 / self.pitch_scale:.6f}",
             ]
+        if self.exciter > 0:
+            stages.append(
+                f"aexciter=amount={self.exciter:.2f}:blend={self.exciter:.2f}:freq=2200"
+            )
+        if self.rasp > 0:
+            stages.append(
+                f"acrusher=bits=6:mode=log:mix={min(self.rasp, 1.0):.2f}"
+            )
         if self.highpass_hz:
             stages.append(f"highpass=f={self.highpass_hz}")
         if self.lowpass_hz:

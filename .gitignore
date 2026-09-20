@@ -14,3 +14,5 @@ managed_components/
 dependencies.lock
 .pytest-tmp/
 .pytest_cache/
+firmware/backup/
+firmware/dist/

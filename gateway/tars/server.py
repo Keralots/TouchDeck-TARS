@@ -144,8 +144,12 @@ class Gateway:
 
     async def serve_forever(self) -> None:
         app = web.Application()
-        app.router.add_post(OTA_PATH, self._handle_ota)
-        app.router.add_post(OTA_PATH.rstrip("/"), self._handle_ota)
+        # The firmware POSTs when it has a system-info body and GETs when it
+        # does not (ota.cc picks the method from the payload length), and it is
+        # inconsistent about the trailing slash. Accept all four.
+        for path in (OTA_PATH, OTA_PATH.rstrip("/")):
+            app.router.add_post(path, self._handle_ota)
+            app.router.add_get(path, self._handle_ota)
         app.router.add_get("/health", self._handle_health)
 
         runner = web.AppRunner(app)

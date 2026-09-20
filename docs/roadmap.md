@@ -2,21 +2,38 @@
 
 Ordering principle: prove the brain before printing 1.5 kg of PETG.
 
-## Stage 1 — voice (current)
+## Stage 1 — voice (working)
 
 Waveshare ESP32-S3-Touch-LCD-1.54 as a complete voice terminal.
 You speak -> dual mics -> Wi-Fi -> VM -> AI -> Wi-Fi -> speaker.
 
-- [x] `tars-gateway` skeleton: protocol, session, providers, memory, persona
+- [x] `tars-gateway`: protocol, session, providers, memory, persona
 - [x] Fake device for testing without hardware
-- [ ] VM `tars-ai` at 192.168.1.10 provisioned
-- [ ] Local Whisper for ASR so audio stays on the LAN
-- [ ] Flash xiaozhi firmware v2.5.0, point it at the gateway via OTA
-- [ ] First real turn: "TARS, are you there?"
-- [ ] Voice tuning — get the FX chain close to the film
+- [x] VM `tars-ai` at 192.168.1.10, service under systemd
+- [x] Local Whisper — audio never leaves the LAN
+- [x] Board flashed and pointed at the gateway (see `firmware/README.md`)
+- [x] Real conversations on real hardware, persona intact
+- [x] Latency: 12.3s -> 1.42s to first audio
+- [ ] English firmware (all prebuilts are Chinese; build our own)
+- [ ] Voice tuning — raspier and faster, judged through the board's speaker
 - [ ] Wake word
+- [ ] `server.auth_token`
 
-**Cost: 0 zł.** Hardware is all on hand.
+**Cost: 0 zł.** Hardware was all on hand; Groq and Whisper and Piper are free.
+
+### Measured latency budget
+
+| Stage | Time | Notes |
+|---|---|---|
+| ASR (`base.en`, int8, local) | 0.72s | the largest remaining piece |
+| LLM first token (Groq qwen3.8-27b) | 0.60s | was 8.63s on an overloaded Gemini alias |
+| TTS + ffmpeg (Piper, local) | 0.09s | was ~1.5s over the network |
+| **to first audio** | **1.42s** | |
+
+Everything here was measured, never assumed. Each of the three had a surprise
+in it: the Gemini alias silently pointed at an overloaded model, Edge TTS
+renders at 24 kHz and broke a pitch filter that assumed 16 kHz, and Whisper's
+`small.en` cost 3x `base.en` for one preposition of accuracy.
 
 ## Stage 2 — the face
 

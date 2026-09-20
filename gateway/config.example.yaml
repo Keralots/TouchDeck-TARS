@@ -32,11 +32,17 @@ asr:
   # Runs inside the gateway; audio never leaves the VM. Needs the asr-local
   # extra. First start downloads the weights (~500 MB for small.en).
   provider: faster_whisper
-  model: small.en          # base.en is ~2x faster and worse with names
+  # Measured on this VM (6 vCPU i7-1255U, int8) against 3.5s of speech:
+  #   small.en beam 5 -> 1.92s   exact
+  #   base.en  beam 1 -> 0.66s   one preposition wrong
+  #   tiny.en  beam 1 -> 0.38s   same error, no further loss
+  # base.en is the trade worth making for dialogue; switch to small.en when
+  # accuracy matters more than feeling live. Beam width barely moves either.
+  model: base.en
   device: cpu
   compute_type: int8
   language: en
-  beam_size: 5
+  beam_size: 1
   vad_filter: true
 
   # Alternative: any OpenAI-compatible /audio/transcriptions endpoint.

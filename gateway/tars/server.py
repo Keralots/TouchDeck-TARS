@@ -1,0 +1,191 @@
+"""Network surface: the OTA/config HTTP endpoint and the WebSocket server.
+
+The device is pointed at us by the OTA endpoint, not by a compile-time
+constant. It POSTs its board info on boot, we hand back the WebSocket URL and
+token, and the firmware stores them in NVS (namespace "websocket", keys "url",
+"token", "version" -- see main/protocols/websocket_protocol.cc upstream).
+"""
+
+from __future__ import annotations
+
+import asyncio
+import json
+import logging
+import time
+from http import HTTPStatus
+from typing import Any
+
+from aiohttp import web
+from websockets.asyncio.server import ServerConnection, serve
+
+from .config import Config
+from .memory import Memory
+from .persona import Persona
+from .providers import build_asr, build_llm, build_tts
+from .session import Session
+
+log = logging.getLogger(__name__)
+
+WS_PATH = "/xiaozhi/v1/"
+OTA_PATH = "/xiaozhi/ota/"
+
+
+class Gateway:
+    def __init__(self, config: Config) -> None:
+        self.config = config
+        self.persona = Persona(
+            name=config.persona.name,
+            humor=config.persona.humor,
+            honesty=config.persona.honesty,
+            language=config.persona.language,
+        )
+        self.memory = Memory(config.resolve(config.memory.path))
+        self.asr = build_asr(config.asr)
+        self.llm = build_llm(config.llm)
+        self.tts = build_tts(config.tts)
+        self._sessions: dict[str, Session] = {}
+
+    # --------------------------------------------------------------- websocket
+
+    def _authorize(self, connection: ServerConnection, request: Any) -> Any:
+        """Reject bad paths and tokens during the handshake."""
+        if request.path.rstrip("/") != WS_PATH.rstrip("/"):
+            log.warning("rejecting websocket path %r", request.path)
+            return connection.respond(HTTPStatus.NOT_FOUND, "no\n")
+
+        expected = self.config.server.auth_token
+        if not expected:
+            return None
+
+        presented = request.headers.get("Authorization", "")
+        if presented.startswith("Bearer "):
+            presented = presented[7:]
+        if presented != expected:
+            log.warning("rejecting websocket: bad or missing token")
+            return connection.respond(HTTPStatus.UNAUTHORIZED, "no\n")
+        return None
+
+    async def _handle_connection(self, websocket: ServerConnection) -> None:
+        headers = websocket.request.headers if websocket.request else {}
+        device_id = headers.get("Device-Id") or headers.get("device-id") or "unknown"
+        client_id = headers.get("Client-Id") or headers.get("client-id") or ""
+
+        log.info("device connected: %s (client %s)", device_id, client_id or "-")
+        session = Session(
+            websocket,
+            device_id=device_id,
+            config=self.config,
+            asr=self.asr,
+            llm=self.llm,
+            tts=self.tts,
+            memory=self.memory,
+            persona=self.persona,
+        )
+        self._sessions[device_id] = session
+        try:
+            await session.run()
+        except Exception:
+            log.exception("session for %s died", device_id)
+        finally:
+            self._sessions.pop(device_id, None)
+            log.info("device disconnected: %s", device_id)
+
+    # -------------------------------------------------------------------- http
+
+    def _websocket_url(self) -> str:
+        return (
+            f"ws://{self.config.server.public_host}:"
+            f"{self.config.server.websocket_port}{WS_PATH}"
+        )
+
+    async def _handle_ota(self, request: web.Request) -> web.Response:
+        device_id = request.headers.get("Device-Id", "unknown")
+        try:
+            body = await request.json()
+        except (json.JSONDecodeError, ValueError):
+            body = {}
+
+        current = (body.get("application") or {}).get("version", "0.0.0")
+        log.info("OTA check from %s (firmware %s)", device_id, current)
+
+        # Echoing the running version back means "you are up to date"; we do not
+        # serve firmware images, the device is flashed from a workstation.
+        payload: dict[str, Any] = {
+            "server_time": {
+                "timestamp": int(time.time() * 1000),
+                "timezone_offset": -time.timezone // 60,
+            },
+            "firmware": {"version": current, "url": ""},
+            "websocket": {
+                "url": self._websocket_url(),
+                "version": 1,
+            },
+        }
+        if self.config.server.auth_token:
+            payload["websocket"]["token"] = self.config.server.auth_token
+
+        return web.json_response(payload)
+
+    async def _handle_health(self, _: web.Request) -> web.Response:
+        return web.json_response(
+            {
+                "status": "ok",
+                "websocket": self._websocket_url(),
+                "devices": sorted(self._sessions),
+                "persona": {
+                    "name": self.persona.name,
+                    "humor": self.persona.humor,
+                    "honesty": self.persona.honesty,
+                },
+            }
+        )
+
+    # ------------------------------------------------------------------- serve
+
+    async def serve_forever(self) -> None:
+        app = web.Application()
+        app.router.add_post(OTA_PATH, self._handle_ota)
+        app.router.add_post(OTA_PATH.rstrip("/"), self._handle_ota)
+        app.router.add_get("/health", self._handle_health)
+
+        runner = web.AppRunner(app)
+        await runner.setup()
+        site = web.TCPSite(
+            runner, self.config.server.host, self.config.server.http_port
+        )
+        await site.start()
+        log.info(
+            "OTA endpoint on http://%s:%d%s",
+            self.config.server.host,
+            self.config.server.http_port,
+            OTA_PATH,
+        )
+
+        if not self.config.server.auth_token:
+            log.warning(
+                "auth_token is not set: any host that can reach port %d can talk "
+                "to this gateway. Only run this way on a trusted LAN.",
+                self.config.server.websocket_port,
+            )
+
+        try:
+            async with serve(
+                self._handle_connection,
+                self.config.server.host,
+                self.config.server.websocket_port,
+                process_request=self._authorize,
+                max_size=2**20,
+                ping_interval=20,
+                ping_timeout=20,
+            ):
+                log.info("TARS is listening on %s", self._websocket_url())
+                await asyncio.Future()
+        finally:
+            await runner.cleanup()
+            await self.aclose()
+
+    async def aclose(self) -> None:
+        await self.asr.aclose()
+        await self.llm.aclose()
+        await self.tts.aclose()
+        self.memory.close()

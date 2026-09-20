@@ -1,0 +1,47 @@
+from tars.audio import VoiceEffects, iter_frames
+from tars.session import _drain_sentences
+
+
+def test_incomplete_sentence_is_held_back():
+    assert _drain_sentences("The docking ring is") == ([], "The docking ring is")
+
+
+def test_complete_sentence_is_released():
+    out, rest = _drain_sentences("Docking in thirty seconds. Hold on")
+    assert out == ["Docking in thirty seconds."]
+    assert rest == "Hold on"
+
+
+def test_short_fragments_merge_forward():
+    # "No." alone is too short to be worth a round trip to TTS.
+    out, _ = _drain_sentences("No. It is necessary. And")
+    assert out == ["No. It is necessary."]
+
+
+def test_nothing_is_lost_across_calls():
+    stream = "Plenty of slaves for my robot colony. Cue laughter. Done"
+    emitted, buffer = [], ""
+    for char in stream:
+        buffer += char
+        sentences, buffer = _drain_sentences(buffer)
+        emitted.extend(sentences)
+    rebuilt = " ".join(emitted + [buffer]).split()
+    assert rebuilt == stream.split()
+
+
+def test_frames_are_padded_not_dropped():
+    frames = list(iter_frames(b"\x01" * 100, 64))
+    assert len(frames) == 2
+    assert all(len(f) == 64 for f in frames)
+    assert frames[1].endswith(b"\x00")
+
+
+def test_effects_disabled_yields_no_filter():
+    assert VoiceEffects(enabled=False).filter_chain(16000) is None
+
+
+def test_pitch_shift_corrects_tempo():
+    chain = VoiceEffects(pitch_scale=0.5).filter_chain(16000)
+    assert "asetrate=8000" in chain
+    assert "aresample=16000" in chain
+    assert "atempo=2.000000" in chain

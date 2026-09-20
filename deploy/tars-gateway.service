@@ -1,0 +1,30 @@
+[Unit]
+Description=TARS voice gateway
+Documentation=https://github.com/TARS-AI-Community/TARS-AI/wiki/V3
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=__USER__
+WorkingDirectory=__REPO_DIR__/gateway
+# Secrets referenced as ${VAR} in config.yaml live here, not in the repo.
+EnvironmentFile=-/etc/tars-gateway.env
+ExecStart=__REPO_DIR__/gateway/.venv/bin/python -m tars --config __REPO_DIR__/gateway/config.yaml
+Restart=on-failure
+RestartSec=5
+# The robot should come back on its own after a blip, but not thrash.
+StartLimitIntervalSec=120
+StartLimitBurst=5
+
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=read-only
+ReadWritePaths=__REPO_DIR__/gateway/data
+ProtectKernelTunables=true
+ProtectControlGroups=true
+RestrictSUIDSGID=true
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,208 @@
+"""End-to-end exercise of a turn with every external service stubbed out.
+
+Proves the wiring: hello handshake, utterance buffering, the ASR -> LLM -> TTS
+order, emotion extraction, and that audio actually reaches the socket.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import json
+from collections.abc import AsyncIterator
+
+import pytest
+
+from tars import session as session_module
+from tars.config import AudioConfig, Config, MemoryConfig, PersonaConfig, ProviderConfig, ServerConfig
+from tars.memory import Memory
+from tars.persona import Persona
+from tars.providers.base import ASRProvider, LLMProvider, TTSProvider
+from tars.session import Session
+
+FRAME_BYTES = 16000 * 60 // 1000 * 2
+
+
+class FakeSocket:
+    """Minimal stand-in for a websockets connection."""
+
+    def __init__(self) -> None:
+        self.sent: list[str | bytes] = []
+
+    async def send(self, payload: str | bytes) -> None:
+        self.sent.append(payload)
+
+    def texts(self) -> list[dict]:
+        return [json.loads(p) for p in self.sent if isinstance(p, str)]
+
+    def audio_frames(self) -> list[bytes]:
+        return [p for p in self.sent if isinstance(p, bytes)]
+
+
+class FakeCodec:
+    """Identity codec: a frame in is a frame out."""
+
+    def __init__(self, *args, **kwargs) -> None:
+        pass
+
+    def encode(self, pcm: bytes) -> bytes:
+        return pcm
+
+    def decode(self, packet: bytes) -> bytes:
+        return packet
+
+    def close(self) -> None:
+        pass
+
+
+class FakeASR(ASRProvider):
+    def __init__(self, text: str) -> None:
+        self.text = text
+        self.seen_bytes = 0
+
+    async def transcribe(self, pcm: bytes, sample_rate: int) -> str:
+        self.seen_bytes = len(pcm)
+        return self.text
+
+
+class FakeLLM(LLMProvider):
+    def __init__(self, chunks: list[str]) -> None:
+        self.chunks = chunks
+        self.messages: list[dict] = []
+
+    async def complete(self, messages: list[dict]) -> AsyncIterator[str]:
+        self.messages = messages
+        for chunk in self.chunks:
+            yield chunk
+
+
+class FakeTTS(TTSProvider):
+    def __init__(self) -> None:
+        self.spoken: list[str] = []
+
+    async def synthesize(self, text: str) -> bytes:
+        self.spoken.append(text)
+        return b"audio:" + text.encode()
+
+
+def build_config(tmp_path) -> Config:
+    return Config(
+        server=ServerConfig(),
+        audio=AudioConfig(),
+        persona=PersonaConfig(),
+        asr=ProviderConfig(provider="fake"),
+        llm=ProviderConfig(provider="fake"),
+        tts=ProviderConfig(provider="fake", options={"effects": {"enabled": False}}),
+        memory=MemoryConfig(path=str(tmp_path / "test.db")),
+        root=tmp_path,
+    )
+
+
+@pytest.fixture
+def wired(tmp_path, monkeypatch):
+    monkeypatch.setattr(session_module, "Encoder", FakeCodec)
+    monkeypatch.setattr(session_module, "Decoder", FakeCodec)
+
+    async def fake_transcode(data: bytes, *, sample_rate: int, filter_chain=None) -> bytes:
+        # Two frames' worth of silence, so framing and pacing are exercised.
+        return b"\x00" * (FRAME_BYTES * 2)
+
+    monkeypatch.setattr(session_module, "transcode", fake_transcode)
+
+    config = build_config(tmp_path)
+    socket = FakeSocket()
+    asr = FakeASR("How much humour do you have left?")
+    llm = FakeLLM(["[confident] Seventy five percent. ", "Want it lower?"])
+    tts = FakeTTS()
+    memory = Memory(config.resolve(config.memory.path))
+
+    session = Session(
+        socket,
+        device_id="aa:bb:cc:dd:ee:ff",
+        config=config,
+        asr=asr,
+        llm=llm,
+        tts=tts,
+        memory=memory,
+        persona=Persona(),
+    )
+    yield session, socket, asr, llm, tts, memory
+    memory.close()
+
+
+async def speak_one_turn(session: Session, seconds: float = 2.0) -> None:
+    await session._on_text(json.dumps({"type": "hello", "version": 1}))
+    await session._on_text(
+        json.dumps({"type": "listen", "state": "start", "mode": "manual"})
+    )
+    # Non-silent audio, so the silence fallback does not close the turn early.
+    frame = b"\x40\x10" * (FRAME_BYTES // 2)
+    for _ in range(int(seconds * 1000 / 60)):
+        await session._on_binary(frame)
+    await session._on_text(json.dumps({"type": "listen", "state": "stop"}))
+    assert session._reply_task is not None
+    await session._reply_task
+
+
+@pytest.mark.asyncio
+async def test_handshake_answers_with_server_hello(wired):
+    session, socket, *_ = wired
+    await session._on_text(json.dumps({"type": "hello", "version": 1}))
+    hello = socket.texts()[0]
+    assert hello["type"] == "hello"
+    assert hello["transport"] == "websocket"
+    assert hello["session_id"] == session.session_id
+    assert hello["audio_params"]["sample_rate"] == 16000
+
+
+@pytest.mark.asyncio
+async def test_full_turn_emits_protocol_in_order(wired):
+    session, socket, asr, llm, tts, _ = wired
+    await speak_one_turn(session)
+
+    order = [
+        (m.get("type"), m.get("state")) for m in socket.texts()
+    ]
+    assert ("hello", None) in order
+    assert order.index(("stt", None)) < order.index(("tts", "start"))
+    assert order.index(("tts", "start")) < order.index(("tts", "stop"))
+
+    emotion = next(m for m in socket.texts() if m["type"] == "llm")
+    assert emotion["emotion"] == "confident"
+
+    # The tag must never reach the speech engine.
+    assert not any("[confident]" in s for s in tts.spoken)
+    assert "Seventy five percent." in " ".join(tts.spoken)
+    assert socket.audio_frames(), "no audio was streamed to the device"
+
+
+@pytest.mark.asyncio
+async def test_utterance_reaches_asr_intact(wired):
+    session, _, asr, *_ = wired
+    await speak_one_turn(session, seconds=1.2)
+    # 1.2 s of 16 kHz 16-bit mono, within one frame of tolerance.
+    assert abs(asr.seen_bytes - int(1.2 * 16000 * 2)) <= FRAME_BYTES
+
+
+@pytest.mark.asyncio
+async def test_turn_is_persisted_for_the_next_one(wired):
+    session, _, _, llm, _, memory = wired
+    await speak_one_turn(session)
+
+    turns = await memory.recent("aa:bb:cc:dd:ee:ff", 10)
+    assert [t["role"] for t in turns] == ["user", "assistant"]
+    assert "Seventy five percent" in turns[1]["content"]
+    # The persona must be the first thing the model sees.
+    assert llm.messages[0]["role"] == "system"
+    assert "TARS" in llm.messages[0]["content"]
+
+
+@pytest.mark.asyncio
+async def test_short_noise_does_not_start_a_turn(wired):
+    session, socket, asr, *_ = wired
+    await session._on_text(json.dumps({"type": "hello", "version": 1}))
+    await session._on_text(json.dumps({"type": "listen", "state": "start"}))
+    await session._on_binary(b"\x40\x10" * (FRAME_BYTES // 2))
+    await session._on_text(json.dumps({"type": "listen", "state": "stop"}))
+    await asyncio.sleep(0)
+    assert session._reply_task is None
+    assert not any(m["type"] == "stt" for m in socket.texts())

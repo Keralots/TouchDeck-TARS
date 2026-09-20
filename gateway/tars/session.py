@@ -1,0 +1,367 @@
+"""One conversation with one device.
+
+Owns the device state machine, the utterance buffer, and the
+ASR -> LLM -> TTS pipeline. One instance per WebSocket connection.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import json
+import logging
+import re
+import time
+import uuid
+from typing import Any
+
+from . import protocol
+from .audio import VoiceEffects, iter_frames, rms_dbfs, transcode
+from .config import Config
+from .memory import Memory
+from .opus import Decoder, Encoder
+from .persona import Persona, split_emotion
+from .providers import ASRProvider, LLMProvider, ProviderUnavailable, TTSProvider
+
+log = logging.getLogger(__name__)
+
+# Speak a sentence as soon as it is complete rather than waiting for the whole
+# reply -- this is most of the difference between feeling live and feeling slow.
+_SENTENCE_END = re.compile(r"(?<=[.!?])\s+|\n+")
+_MIN_SENTENCE_CHARS = 12
+
+# Fallback end-of-utterance detection, used only if the device never sends
+# "listen stop" (continuously streaming boards). Below this level a frame
+# counts as silence.
+_SILENCE_DBFS = -45.0
+_SILENCE_FRAMES_TO_CLOSE = 12  # ~720 ms at 60 ms frames
+
+
+class Session:
+    def __init__(
+        self,
+        websocket: Any,
+        *,
+        device_id: str,
+        config: Config,
+        asr: ASRProvider,
+        llm: LLMProvider,
+        tts: TTSProvider,
+        memory: Memory,
+        persona: Persona,
+    ) -> None:
+        self.websocket = websocket
+        self.device_id = device_id
+        self.session_id = uuid.uuid4().hex
+        self.config = config
+
+        self._asr = asr
+        self._llm = llm
+        self._tts = tts
+        self._memory = memory
+        self._persona = persona
+
+        self._effects = VoiceEffects(**(config.tts.get("effects") or {}))
+        self._decoder = Decoder(config.audio.input_sample_rate)
+        self._encoder = Encoder(config.audio.output_sample_rate)
+
+        self._hello: protocol.DeviceHello | None = None
+        self._listening = False
+        self._utterance = bytearray()
+        self._silent_frames = 0
+        self._reply_task: asyncio.Task[None] | None = None
+
+    # ---------------------------------------------------------------- lifecycle
+
+    async def run(self) -> None:
+        try:
+            async for message in self.websocket:
+                if isinstance(message, bytes):
+                    await self._on_binary(message)
+                else:
+                    await self._on_text(message)
+        finally:
+            await self.close()
+
+    async def close(self) -> None:
+        self._cancel_reply()
+        self._decoder.close()
+        self._encoder.close()
+
+    def _cancel_reply(self) -> None:
+        if self._reply_task and not self._reply_task.done():
+            self._reply_task.cancel()
+        self._reply_task = None
+
+    async def _send(self, payload: str) -> None:
+        await self.websocket.send(payload)
+
+    # ----------------------------------------------------------------- inbound
+
+    async def _on_text(self, raw: str) -> None:
+        try:
+            message = json.loads(raw)
+        except json.JSONDecodeError:
+            log.warning("[%s] non-JSON text frame: %r", self.device_id, raw[:120])
+            return
+
+        kind = message.get("type")
+        if kind == "hello":
+            await self._on_hello(message)
+        elif kind == "listen":
+            await self._on_listen(message)
+        elif kind == "abort":
+            log.info("[%s] abort: %s", self.device_id, message.get("reason"))
+            self._cancel_reply()
+        elif kind == "mcp":
+            log.debug("[%s] mcp payload: %s", self.device_id, message.get("payload"))
+        else:
+            log.debug("[%s] unhandled message type %r", self.device_id, kind)
+
+    async def _on_hello(self, message: dict[str, Any]) -> None:
+        self._hello = protocol.DeviceHello.parse(message)
+        log.info(
+            "[%s] hello: v%d, %d Hz, %d ms frames, mcp=%s",
+            self.device_id,
+            self._hello.version,
+            self._hello.sample_rate,
+            self._hello.frame_duration_ms,
+            self._hello.supports_mcp,
+        )
+        # The device resamples our downlink, so we answer with our own rate
+        # rather than echoing theirs.
+        await self._send(
+            protocol.server_hello(
+                self.session_id,
+                self.config.audio.output_sample_rate,
+                self.config.audio.frame_duration_ms,
+            )
+        )
+
+    async def _on_listen(self, message: dict[str, Any]) -> None:
+        state = message.get("state")
+        if state == "start":
+            self._cancel_reply()
+            self._utterance.clear()
+            self._silent_frames = 0
+            self._listening = True
+            log.debug("[%s] listening (%s)", self.device_id, message.get("mode"))
+        elif state == "stop":
+            self._listening = False
+            await self._finalize_utterance()
+        elif state == "detect":
+            # Wake word fired. Any text here is the wake phrase itself, not a
+            # question, so it starts a turn but is not sent to the LLM.
+            self._cancel_reply()
+            self._utterance.clear()
+            log.info("[%s] wake word: %r", self.device_id, message.get("text"))
+
+    async def _on_binary(self, packet: bytes) -> None:
+        if not self._listening:
+            return
+        try:
+            pcm = self._decoder.decode(packet)
+        except Exception:
+            log.exception("[%s] opus decode failed", self.device_id)
+            return
+
+        self._utterance.extend(pcm)
+
+        limit = (
+            self.config.audio.max_utterance_seconds
+            * self.config.audio.input_sample_rate
+            * 2
+        )
+        if len(self._utterance) >= limit:
+            log.info("[%s] utterance hit the length cap", self.device_id)
+            self._listening = False
+            await self._finalize_utterance()
+            return
+
+        # At least 0.5 s of audio before silence is allowed to end the turn.
+        captured_enough = len(self._utterance) > self.config.audio.input_sample_rate
+        if rms_dbfs(pcm) < _SILENCE_DBFS:
+            self._silent_frames += 1
+            if self._silent_frames >= _SILENCE_FRAMES_TO_CLOSE and captured_enough:
+                log.debug("[%s] closing utterance on silence", self.device_id)
+                self._listening = False
+                await self._finalize_utterance()
+        else:
+            self._silent_frames = 0
+
+    # ---------------------------------------------------------------- pipeline
+
+    async def _finalize_utterance(self) -> None:
+        pcm = bytes(self._utterance)
+        self._utterance.clear()
+        self._silent_frames = 0
+        if len(pcm) < self.config.audio.input_sample_rate:  # under 0.5 s
+            return
+
+        self._cancel_reply()
+        self._reply_task = asyncio.create_task(self._respond(pcm))
+
+    async def _respond(self, pcm: bytes) -> None:
+        started = time.monotonic()
+        try:
+            text = await self._asr.transcribe(
+                pcm, self.config.audio.input_sample_rate
+            )
+        except ProviderUnavailable as exc:
+            log.error("[%s] ASR unavailable: %s", self.device_id, exc)
+            await self._say_fallback("My ears are offline. Check the ASR service.")
+            return
+
+        if not text:
+            log.debug("[%s] empty transcription, ignoring", self.device_id)
+            return
+
+        log.info(
+            "[%s] heard in %.2fs: %s",
+            self.device_id,
+            time.monotonic() - started,
+            text,
+        )
+        await self._send(protocol.stt(self.session_id, text))
+        await self._memory.append(self.device_id, "user", text)
+
+        messages = [{"role": "system", "content": self._persona.system_prompt()}]
+        messages += await self._memory.recent(
+            self.device_id, self.config.memory.recent_turns
+        )
+
+        await self._send(protocol.tts_start(self.session_id))
+        spoken: list[str] = []
+        emotion_sent = False
+        buffer = ""
+
+        try:
+            async for delta in self._llm.complete(messages):
+                buffer += delta
+                if not emotion_sent and "]" in buffer:
+                    mood, buffer = split_emotion(buffer)
+                    await self._send(protocol.emotion(self.session_id, mood))
+                    emotion_sent = True
+                if not emotion_sent:
+                    # Hold everything back until the tag resolves, otherwise the
+                    # tag itself gets spoken.
+                    continue
+
+                sentences, buffer = _drain_sentences(buffer)
+                for sentence in sentences:
+                    spoken.append(sentence)
+                    await self._speak(sentence)
+
+            if not emotion_sent:
+                mood, buffer = split_emotion(buffer)
+                await self._send(protocol.emotion(self.session_id, mood))
+
+            tail = buffer.strip()
+            if tail:
+                spoken.append(tail)
+                await self._speak(tail)
+        except ProviderUnavailable as exc:
+            log.error("[%s] LLM unavailable: %s", self.device_id, exc)
+            if not spoken:
+                await self._speak("My brain is not reachable right now.")
+        except asyncio.CancelledError:
+            log.info("[%s] reply cancelled", self.device_id)
+            raise
+        finally:
+            await self._send(protocol.tts_stop(self.session_id))
+
+        reply = " ".join(spoken).strip()
+        if reply:
+            await self._memory.append(self.device_id, "assistant", reply)
+            log.info(
+                "[%s] replied in %.2fs: %s",
+                self.device_id,
+                time.monotonic() - started,
+                reply,
+            )
+
+    async def _say_fallback(self, text: str) -> None:
+        """Speak an operational message without touching the LLM or memory."""
+        await self._send(protocol.emotion(self.session_id, "confused"))
+        await self._send(protocol.tts_start(self.session_id))
+        try:
+            await self._speak(text)
+        finally:
+            await self._send(protocol.tts_stop(self.session_id))
+
+    async def _speak(self, sentence: str) -> None:
+        sentence = sentence.strip()
+        if not sentence:
+            return
+        await self._send(protocol.tts_sentence(self.session_id, sentence))
+        try:
+            encoded = await self._tts.synthesize(sentence)
+        except ProviderUnavailable as exc:
+            log.error("[%s] TTS unavailable: %s", self.device_id, exc)
+            return
+        if not encoded:
+            return
+
+        pcm = await transcode(
+            encoded,
+            sample_rate=self.config.audio.output_sample_rate,
+            filter_chain=self._effects.filter_chain(
+                self.config.audio.output_sample_rate
+            ),
+        )
+        await self._stream_pcm(pcm)
+
+    async def _stream_pcm(self, pcm: bytes) -> None:
+        """Send Opus frames at wall-clock pace.
+
+        The device plays from a small buffer: sending flat out overruns it,
+        sending on a naive per-frame sleep drifts late. We prime a short burst
+        and then pace against a monotonic deadline.
+        """
+        frame_ms = self.config.audio.frame_duration_ms
+        frame_bytes = self.config.audio.output_frame_samples * 2
+        prime = 3
+        deadline = time.monotonic()
+
+        for index, frame in enumerate(iter_frames(pcm, frame_bytes)):
+            packet = self._encoder.encode(frame)
+            await self.websocket.send(packet)
+            if index < prime:
+                deadline = time.monotonic()
+                continue
+            deadline += frame_ms / 1000.0
+            delay = deadline - time.monotonic()
+            if delay > 0:
+                await asyncio.sleep(delay)
+            else:
+                # We fell behind (slow TTS or network); reset rather than
+                # accumulate an ever-growing debt.
+                deadline = time.monotonic()
+
+
+def _drain_sentences(buffer: str) -> tuple[list[str], str]:
+    """Pull complete sentences out of a streaming buffer.
+
+    Very short fragments are merged forward so abbreviations and decimals do
+    not get spoken as separate utterances.
+    """
+    parts = _SENTENCE_END.split(buffer)
+    if len(parts) < 2:
+        return [], buffer
+
+    remainder = parts[-1]
+    complete = [part.strip() for part in parts[:-1] if part.strip()]
+    if not complete:
+        return [], buffer
+
+    out: list[str] = []
+    held: list[str] = []
+    for sentence in complete:
+        held.append(sentence)
+        candidate = " ".join(held)
+        if len(candidate) >= _MIN_SENTENCE_CHARS:
+            out.append(candidate)
+            held = []
+
+    if held:
+        remainder = (" ".join(held) + " " + remainder).strip()
+    return out, remainder

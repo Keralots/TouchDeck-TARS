@@ -1,0 +1,76 @@
+"""ASR against any OpenAI-compatible /audio/transcriptions endpoint.
+
+Verified targets: OpenAI, speaches, faster-whisper-server, whisper.cpp server.
+Running one of those locally keeps audio off the internet and costs nothing.
+"""
+
+from __future__ import annotations
+
+import logging
+
+import aiohttp
+
+from ..audio import pcm_to_wav
+from .base import ASRProvider, ProviderUnavailable
+
+log = logging.getLogger(__name__)
+
+
+class OpenAICompatibleASR(ASRProvider):
+    def __init__(
+        self,
+        base_url: str,
+        model: str,
+        api_key: str | None = None,
+        language: str | None = None,
+        timeout: float = 30.0,
+    ) -> None:
+        self._url = base_url.rstrip("/") + "/audio/transcriptions"
+        self._model = model
+        self._api_key = api_key
+        self._language = language
+        self._timeout = aiohttp.ClientTimeout(total=timeout)
+        self._session: aiohttp.ClientSession | None = None
+
+    async def _http(self) -> aiohttp.ClientSession:
+        if self._session is None or self._session.closed:
+            headers = {}
+            if self._api_key:
+                headers["Authorization"] = f"Bearer {self._api_key}"
+            self._session = aiohttp.ClientSession(
+                headers=headers, timeout=self._timeout
+            )
+        return self._session
+
+    async def transcribe(self, pcm: bytes, sample_rate: int) -> str:
+        if not pcm:
+            return ""
+        form = aiohttp.FormData()
+        form.add_field(
+            "file",
+            pcm_to_wav(pcm, sample_rate),
+            filename="utterance.wav",
+            content_type="audio/wav",
+        )
+        form.add_field("model", self._model)
+        form.add_field("response_format", "json")
+        if self._language:
+            form.add_field("language", self._language)
+
+        try:
+            session = await self._http()
+            async with session.post(self._url, data=form) as response:
+                if response.status != 200:
+                    body = await response.text()
+                    raise ProviderUnavailable(
+                        f"ASR {response.status}: {body[:300]}"
+                    )
+                payload = await response.json()
+        except aiohttp.ClientError as exc:
+            raise ProviderUnavailable(f"ASR transport failure: {exc}") from exc
+
+        return (payload.get("text") or "").strip()
+
+    async def aclose(self) -> None:
+        if self._session and not self._session.closed:
+            await self._session.close()

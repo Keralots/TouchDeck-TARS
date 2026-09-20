@@ -1,0 +1,63 @@
+# Copy to config.yaml and fill in. Values of the form ${VAR} are read from the
+# environment, so secrets never have to live in this file.
+
+server:
+  host: 0.0.0.0
+  websocket_port: 8000
+  http_port: 8003
+  # Bearer token the device must present. null disables auth -- only acceptable
+  # on a trusted LAN. Set one before this is reachable from anywhere else.
+  auth_token: null
+  # Advertised to the device in the OTA response; must be reachable from it.
+  public_host: 192.168.1.10
+
+audio:
+  # What the device sends us.
+  input_sample_rate: 16000
+  # What we send back. The device resamples if these differ.
+  output_sample_rate: 16000
+  frame_duration_ms: 60
+  # Trailing silence is normal after device VAD closes; trim it before ASR.
+  max_utterance_seconds: 30
+
+persona:
+  name: TARS
+  # Interstellar's settings. TARS ships at 90% honesty and a humor setting the
+  # crew keeps adjusting. Both are live-tunable through the settings tool.
+  humor: 75
+  honesty: 90
+  language: en
+
+asr:
+  provider: openai_compatible
+  base_url: http://127.0.0.1:8080/v1
+  api_key: ${ASR_API_KEY}
+  model: whisper-1
+  language: en
+
+llm:
+  provider: openai_compatible
+  # Gemini speaks OpenAI's dialect at this endpoint and has a free tier.
+  base_url: https://generativelanguage.googleapis.com/v1beta/openai
+  api_key: ${GEMINI_API_KEY}
+  model: gemini-2.5-flash
+  max_tokens: 400
+  temperature: 0.8
+
+tts:
+  provider: edge
+  # Deep, dry, American. The closest stock voice to Bill Irwin's delivery.
+  voice: en-US-AndrewNeural
+  rate: "-4%"
+  # Post-processing pushes the stock voice toward the film. Requires ffmpeg.
+  effects:
+    enabled: true
+    pitch_scale: 0.93      # <1 lowers pitch; tempo is corrected back
+    drive: 1.4             # soft compression, adds chest and presence
+    highpass_hz: 80
+    lowpass_hz: 7600
+
+memory:
+  path: data/tars.db
+  # Turns of raw dialogue kept verbatim before older ones are summarised.
+  recent_turns: 12

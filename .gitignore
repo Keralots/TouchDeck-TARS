@@ -1,0 +1,16 @@
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+*.egg-info/
+gateway/config.yaml
+gateway/*.db
+gateway/data/
+.env
+build/
+sdkconfig
+sdkconfig.old
+managed_components/
+dependencies.lock
+.pytest-tmp/
+.pytest_cache/

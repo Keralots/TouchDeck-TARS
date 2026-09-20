@@ -98,6 +98,15 @@ class ProviderConfig:
 
 
 @dataclass
+class DeviceConfig:
+    """Preferences asserted on the board over MCP on every connection."""
+
+    volume: int | None = None
+    theme: str | None = None
+    brightness: int | None = None
+
+
+@dataclass
 class MemoryConfig:
     path: str = "data/tars.db"
     recent_turns: int = 12
@@ -112,6 +121,7 @@ class Config:
     llm: ProviderConfig
     tts: ProviderConfig
     memory: MemoryConfig
+    device: DeviceConfig
     root: Path
 
     @classmethod
@@ -128,6 +138,7 @@ class Config:
             llm=ProviderConfig.parse(raw.get("llm", {}), "llm"),
             tts=ProviderConfig.parse(raw.get("tts", {}), "tts"),
             memory=MemoryConfig(**raw.get("memory", {})),
+            device=DeviceConfig(**raw.get("device", {})),
             root=path.parent,
         )
 

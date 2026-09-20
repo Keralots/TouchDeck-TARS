@@ -19,6 +19,7 @@ from websockets.exceptions import ConnectionClosed
 from . import protocol
 from .audio import VoiceEffects, iter_frames, rms_dbfs, transcode
 from .config import Config
+from .mcp import McpClient, McpError
 from .memory import Memory
 from .opus import Decoder, Encoder
 from .persona import Persona, split_emotion
@@ -76,6 +77,8 @@ class Session:
         self._silent_frames = 0
         self._reply_task: asyncio.Task[None] | None = None
         self._first_audio_at: float | None = None
+        self._mcp = McpClient(self._send_mcp, label=device_id)
+        self._setup_task: asyncio.Task[None] | None = None
 
     # ---------------------------------------------------------------- lifecycle
 
@@ -94,9 +97,39 @@ class Session:
             await self.close()
 
     async def close(self) -> None:
+        if self._setup_task and not self._setup_task.done():
+            self._setup_task.cancel()
         self._cancel_reply()
         self._decoder.close()
         self._encoder.close()
+
+    async def _configure_device(self) -> None:
+        """Apply our preferences to the board over MCP.
+
+        The board remembers volume and theme across reboots, which means a
+        stray long-press on the volume button leaves it muted until someone
+        notices. Asserting them on every connection makes that self-healing.
+        """
+        try:
+            await self._mcp.initialize()
+            tools = await self._mcp.list_tools()
+            log.info("[%s] device offers %d tools", self.device_id, len(tools))
+            log.debug("[%s] tools: %s", self.device_id, sorted(tools))
+        except McpError as exc:
+            log.warning("[%s] mcp handshake failed: %s", self.device_id, exc)
+            return
+
+        device = self.config.device
+        if device.volume is not None:
+            await self._mcp.try_call(
+                "self.audio_speaker.set_volume", {"volume": device.volume}
+            )
+        if device.theme:
+            await self._mcp.try_call("self.screen.set_theme", {"theme": device.theme})
+        if device.brightness is not None:
+            await self._mcp.try_call(
+                "self.screen.set_brightness", {"brightness": device.brightness}
+            )
 
     def _cancel_reply(self) -> None:
         if self._reply_task and not self._reply_task.done():
@@ -105,6 +138,9 @@ class Session:
 
     async def _send(self, payload: str) -> None:
         await self.websocket.send(payload)
+
+    async def _send_mcp(self, payload: dict[str, Any]) -> None:
+        await self._send(protocol.mcp(self.session_id, payload))
 
     # ----------------------------------------------------------------- inbound
 
@@ -124,7 +160,7 @@ class Session:
             log.info("[%s] abort: %s", self.device_id, message.get("reason"))
             self._cancel_reply()
         elif kind == "mcp":
-            log.debug("[%s] mcp payload: %s", self.device_id, message.get("payload"))
+            self._mcp.handle(message.get("payload") or {})
         else:
             log.debug("[%s] unhandled message type %r", self.device_id, kind)
 
@@ -147,6 +183,9 @@ class Session:
                 self.config.audio.frame_duration_ms,
             )
         )
+
+        if self._hello.supports_mcp and self._setup_task is None:
+            self._setup_task = asyncio.create_task(self._configure_device())
 
     async def _on_listen(self, message: dict[str, Any]) -> None:
         state = message.get("state")

@@ -13,7 +13,15 @@ from collections.abc import AsyncIterator
 import pytest
 
 from tars import session as session_module
-from tars.config import AudioConfig, Config, MemoryConfig, PersonaConfig, ProviderConfig, ServerConfig
+from tars.config import (
+    AudioConfig,
+    Config,
+    DeviceConfig,
+    MemoryConfig,
+    PersonaConfig,
+    ProviderConfig,
+    ServerConfig,
+)
 from tars.memory import Memory
 from tars.persona import Persona
 from tars.providers.base import ASRProvider, LLMProvider, TTSProvider
@@ -93,6 +101,7 @@ def build_config(tmp_path) -> Config:
         llm=ProviderConfig(provider="fake"),
         tts=ProviderConfig(provider="fake", options={"effects": {"enabled": False}}),
         memory=MemoryConfig(path=str(tmp_path / "test.db")),
+        device=DeviceConfig(),
         root=tmp_path,
     )
 

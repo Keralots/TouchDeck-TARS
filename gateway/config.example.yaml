@@ -109,3 +109,11 @@ memory:
   path: data/tars.db
   # Turns of raw dialogue kept verbatim before older ones are summarised.
   recent_turns: 12
+
+# Asserted on the board over MCP every time it connects. The board remembers
+# these across reboots, so a stray long-press on the volume button otherwise
+# leaves it muted until someone works out why TARS has gone quiet.
+device:
+  volume: 90
+  theme: dark
+  brightness: 75

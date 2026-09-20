@@ -245,9 +245,13 @@ class Session:
         emotion_sent = False
         buffer = ""
         self._first_audio_at = None
+        asr_done = time.monotonic()
+        first_token_at: float | None = None
 
         try:
             async for delta in self._llm.complete(messages):
+                if first_token_at is None:
+                    first_token_at = time.monotonic()
                 buffer += delta
                 if not emotion_sent and "]" in buffer:
                     mood, buffer = split_emotion(buffer)
@@ -257,6 +261,16 @@ class Session:
                     # Hold everything back until the tag resolves, otherwise the
                     # tag itself gets spoken.
                     continue
+
+                # Until something has been said, break at the first clause
+                # boundary rather than waiting for a full stop. A long opening
+                # sentence otherwise holds the whole reply back.
+                if not spoken:
+                    head, buffer = _first_chunk(buffer)
+                    if head:
+                        spoken.append(head)
+                        await self._speak(head)
+                        continue
 
                 sentences, buffer = _drain_sentences(buffer)
                 for sentence in sentences:
@@ -284,17 +298,22 @@ class Session:
         reply = " ".join(spoken).strip()
         if reply:
             await self._memory.append(self.device_id, "assistant", reply)
-            to_first = (
-                f"{self._first_audio_at - started:.2f}s"
-                if self._first_audio_at
-                else "n/a"
-            )
             log.info(
                 "[%s] first audio %s, done %.2fs: %s",
                 self.device_id,
-                to_first,
+                f"{self._first_audio_at - started:.2f}s" if self._first_audio_at else "n/a",
                 time.monotonic() - started,
                 reply,
+            )
+            log.info(
+                "[%s]   breakdown: asr %.2fs | llm first token %s | "
+                "speech ready %s",
+                self.device_id,
+                asr_done - started,
+                f"{first_token_at - asr_done:.2f}s" if first_token_at else "n/a",
+                f"{self._first_audio_at - (first_token_at or asr_done):.2f}s"
+                if self._first_audio_at
+                else "n/a",
             )
 
     async def _say_fallback(self, text: str) -> None:
@@ -356,6 +375,30 @@ class Session:
                 # We fell behind (slow TTS or network); reset rather than
                 # accumulate an ever-growing debt.
                 deadline = time.monotonic()
+
+
+_CLAUSE_END = re.compile(r"(?<=[,;:.!?])\s")
+_MIN_FIRST_CHUNK = 20
+
+
+def _first_chunk(buffer: str) -> tuple[str, str]:
+    """Carve an early opening fragment out of a streaming reply.
+
+    Waiting for a full stop is the right rule for every sentence but the first:
+    a long opening clause delays the entire reply by seconds. Break at the
+    first punctuation once there is enough to be worth speaking.
+    """
+    if len(buffer) < _MIN_FIRST_CHUNK:
+        return "", buffer
+    match = None
+    for match in _CLAUSE_END.finditer(buffer):
+        if match.end() >= _MIN_FIRST_CHUNK:
+            break
+    else:
+        return "", buffer
+    if match is None or match.end() < _MIN_FIRST_CHUNK:
+        return "", buffer
+    return buffer[: match.start() + 1].strip(), buffer[match.end() :]
 
 
 def _drain_sentences(buffer: str) -> tuple[list[str], str]:

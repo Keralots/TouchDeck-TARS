@@ -1,5 +1,5 @@
 from tars.audio import VoiceEffects, iter_frames
-from tars.session import _drain_sentences
+from tars.session import _drain_sentences, _first_chunk
 
 
 def test_incomplete_sentence_is_held_back():
@@ -53,3 +53,25 @@ def test_rate_is_normalised_before_pitch_shift():
     stages = chain.split(",")
     assert stages[0] == "aresample=16000"
     assert stages[1].startswith("asetrate=")
+
+
+def test_first_chunk_breaks_at_a_clause():
+    head, rest = _first_chunk("Operational, fully charged, and overqualified for this")
+    assert head == "Operational, fully charged,"
+    assert rest.startswith("and overqualified")
+
+
+def test_first_chunk_waits_for_enough_text():
+    # Speaking two words costs a whole TTS round trip; it is not worth it.
+    assert _first_chunk("Short") == ("", "Short")
+
+
+def test_first_chunk_holds_an_unpunctuated_run():
+    run = "no punctuation anywhere in this long run of words at all"
+    assert _first_chunk(run) == ("", run)
+
+
+def test_short_opening_sentence_falls_through_to_the_sentence_splitter():
+    # Below the clause threshold, but a complete sentence the normal path emits.
+    assert _first_chunk("Ninety percent. That leaves ten")[0] == ""
+    assert _drain_sentences("Ninety percent. That leaves ten")[0] == ["Ninety percent."]

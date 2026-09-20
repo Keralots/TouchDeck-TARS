@@ -30,28 +30,29 @@ persona:
   language: en
 
 asr:
-  # Runs inside the gateway; audio never leaves the VM. Needs the asr-local
-  # extra. First start downloads the weights (~500 MB for small.en).
-  provider: faster_whisper
-  # Measured on this VM (6 vCPU i7-1255U, int8) against 3.5s of speech:
-  #   small.en beam 5 -> 1.92s   exact
-  #   base.en  beam 1 -> 0.66s   one preposition wrong
-  #   tiny.en  beam 1 -> 0.38s   same error, no further loss
-  # base.en is the trade worth making for dialogue; switch to small.en when
-  # accuracy matters more than feeling live. Beam width barely moves either.
-  model: base.en
-  device: cpu
-  compute_type: int8
+  # Groq's hosted Whisper, measured against a 4.3s line on this VM:
+  #   groq whisper-large-v3-turbo  0.19s   "TARS, set your humor to 60%..."
+  #   local base.en                0.66s   "Tars, ..."
+  #   local tiny.en                0.39s   "Tarz ..."
+  #   local small.en               1.88s   "TARS, ..."
+  # Faster than the local models AND more accurate on proper nouns.
+  #
+  # Note the trade: this sends microphone audio off the LAN. Switch to the
+  # faster_whisper block below to keep everything local.
+  provider: openai_compatible
+  base_url: https://api.groq.com/openai/v1
+  api_key: ${GROQ_API_KEY}
+  model: whisper-large-v3-turbo
   language: en
-  beam_size: 1
-  vad_filter: true
 
-  # Alternative: any OpenAI-compatible /audio/transcriptions endpoint.
-  # provider: openai_compatible
-  # base_url: http://127.0.0.1:8080/v1
-  # api_key: ${ASR_API_KEY}
-  # model: whisper-1
+  # Fully local alternative -- audio never leaves the machine.
+  # provider: faster_whisper
+  # model: base.en
+  # device: cpu
+  # compute_type: int8
   # language: en
+  # beam_size: 1
+  # vad_filter: true
 
 llm:
   provider: openai_compatible

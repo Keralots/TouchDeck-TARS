@@ -46,6 +46,7 @@ def build_llm(cfg: ProviderConfig) -> LLMProvider:
             temperature=float(cfg.get("temperature", 0.8)),
             max_tokens=int(cfg.get("max_tokens", 400)),
             timeout=float(cfg.get("timeout", 60.0)),
+            extra_params=cfg.get("extra_params"),
         )
     raise ConfigError(f"unknown llm provider: {cfg.provider}")
 

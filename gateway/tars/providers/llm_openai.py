@@ -26,12 +26,16 @@ class OpenAICompatibleLLM(LLMProvider):
         temperature: float = 0.8,
         max_tokens: int = 400,
         timeout: float = 60.0,
+        extra_params: dict[str, Any] | None = None,
     ) -> None:
         self._url = base_url.rstrip("/") + "/chat/completions"
         self._model = model
         self._api_key = api_key
         self._temperature = temperature
         self._max_tokens = max_tokens
+        # Vendor-specific knobs, e.g. reasoning_effort to stop newer Gemini
+        # flash models thinking before every line of dialogue.
+        self._extra_params = dict(extra_params or {})
         self._timeout = aiohttp.ClientTimeout(total=timeout, sock_read=30)
         self._session: aiohttp.ClientSession | None = None
 
@@ -52,6 +56,7 @@ class OpenAICompatibleLLM(LLMProvider):
             "temperature": self._temperature,
             "max_tokens": self._max_tokens,
             "stream": True,
+            **self._extra_params,
         }
         try:
             session = await self._http()

@@ -16,8 +16,6 @@ WORK="${WORK:-$HOME/esp/fonts}"
 SIZE="${SIZE:-16}"
 NAME="font_tars_mono_${SIZE}"
 
-TTF_URL="https://github.com/dejavu-fonts/dejavu-fonts/raw/version_2_37/ttf/DejaVuSansMono.ttf"
-
 # 0x20-0x7f  ASCII
 # 0xa0-0xff  Latin-1 (gives us o-acute)
 # 0x100-0x17f Latin Extended-A: every remaining Polish letter, both cases
@@ -32,13 +30,20 @@ if ! command -v lv_font_conv >/dev/null; then
   sudo npm install -g lv_font_conv --silent
 fi
 
+# From the distro package rather than a download: the GitHub raw URL for this
+# font serves an HTML error page often enough to be worth avoiding.
+TTF=/usr/share/fonts/truetype/dejavu/DejaVuSansMono.ttf
+if [[ ! -f "$TTF" ]]; then
+  sudo apt-get install -y -qq fonts-dejavu-core
+fi
+[[ -f "$TTF" ]] || { echo "DejaVu Sans Mono not found at $TTF" >&2; exit 1; }
+
 mkdir -p "$WORK"
 cd "$WORK"
-[[ -f DejaVuSansMono.ttf ]] || wget -q -O DejaVuSansMono.ttf "$TTF_URL"
 
 echo "==> generating $NAME from DejaVu Sans Mono at ${SIZE}px"
 lv_font_conv \
-  --font DejaVuSansMono.ttf \
+  --font "$TTF" \
   --size "$SIZE" \
   --bpp 4 \
   --format lvgl \

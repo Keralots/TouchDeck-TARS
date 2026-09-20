@@ -102,9 +102,11 @@ async def check_asr(report: Report, config: Config, audio: bytes) -> None:
         cold = time.monotonic() - cold
 
         started = time.monotonic()
-        text = await asr.transcribe(pcm, config.audio.input_sample_rate)
+        transcript = await asr.transcribe(pcm, config.audio.input_sample_rate)
         elapsed = time.monotonic() - started
+        text = transcript.text
         print(f"         model load + first pass took {cold:.2f}s")
+        print(f"         detected language: {transcript.language or 'unknown'}")
 
         spoken = len(pcm) / (config.audio.input_sample_rate * 2)
         if not text:

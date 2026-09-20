@@ -54,15 +54,17 @@ async def measure(name: str, asr: ASRProvider, pcm: bytes, duration: float) -> N
     try:
         await asr.transcribe(pcm, 16000)  # burn the cold pass
         started = time.monotonic()
-        text = await asr.transcribe(pcm, 16000)
+        transcript = await asr.transcribe(pcm, 16000)
         elapsed = time.monotonic() - started
+        text = transcript.text
 
         expected = word_set(PHRASE)
         got = word_set(text)
         missed = expected - got
         accuracy = f"{len(expected & got)}/{len(expected)} words"
         verdict = "EXACT" if not missed else f"{accuracy}, missed {sorted(missed)}"
-        print(f"{name:<34}{elapsed:>7.2f}{duration / elapsed:>6.1f}x  {verdict}")
+        lang = transcript.language or "?"
+        print(f"{name:<34}{elapsed:>7.2f}{duration / elapsed:>6.1f}x  [{lang}] {verdict}")
         print(f"{'':<34}{'':>13}  {text}")
     except Exception as exc:
         print(f"{name:<34}   failed: {str(exc)[:60]}")

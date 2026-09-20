@@ -215,3 +215,40 @@ async def test_short_noise_does_not_start_a_turn(wired):
     await asyncio.sleep(0)
     assert session._reply_task is None
     assert not any(m["type"] == "stt" for m in socket.texts())
+
+
+@pytest.mark.asyncio
+async def test_realtime_mode_keeps_listening_after_a_reply(wired):
+    # Device-side AEC puts the board in realtime mode, where it streams
+    # continuously and never sends another "listen start". If the server does
+    # not reopen capture itself, the board goes deaf after one exchange.
+    session, _, _, _, _, _ = wired
+    await session._on_text(json.dumps({"type": "hello", "version": 1}))
+    await session._on_text(
+        json.dumps({"type": "listen", "state": "start", "mode": "realtime"})
+    )
+    frame = b"\x40\x10" * (FRAME_BYTES // 2)
+    for _ in range(34):
+        await session._on_binary(frame)
+    await session._finalize_utterance()
+    await session._reply_task
+
+    assert session._listening is True
+    assert session._mode == "realtime"
+
+
+@pytest.mark.asyncio
+async def test_turn_based_mode_waits_for_the_board(wired):
+    session, _, _, _, _, _ = wired
+    await session._on_text(json.dumps({"type": "hello", "version": 1}))
+    await session._on_text(
+        json.dumps({"type": "listen", "state": "start", "mode": "auto"})
+    )
+    frame = b"\x40\x10" * (FRAME_BYTES // 2)
+    for _ in range(34):
+        await session._on_binary(frame)
+    await session._on_text(json.dumps({"type": "listen", "state": "stop"}))
+    await session._reply_task
+
+    # The board sends its own listen start for the next turn.
+    assert session._listening is False

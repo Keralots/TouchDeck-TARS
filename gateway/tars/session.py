@@ -73,8 +73,14 @@ class Session:
 
         self._hello: protocol.DeviceHello | None = None
         self._listening = False
+        # "auto"/"manual" are turn-based: the board opens and closes each
+        # utterance. "realtime" (what device-side AEC selects) streams
+        # continuously and never sends listen stop, so the server has to
+        # segment turns itself and reopen capture after speaking.
+        self._mode = "auto"
         self._utterance = bytearray()
         self._silent_frames = 0
+        self._dropped_frames = 0
         self._reply_task: asyncio.Task[None] | None = None
         self._first_audio_at: float | None = None
         self._mcp = McpClient(self._send_mcp, label=device_id)
@@ -194,8 +200,10 @@ class Session:
             self._utterance.clear()
             self._silent_frames = 0
             self._listening = True
-            log.debug("[%s] listening (%s)", self.device_id, message.get("mode"))
+            self._mode = str(message.get("mode") or "auto")
+            log.info("[%s] listen start (mode=%s)", self.device_id, self._mode)
         elif state == "stop":
+            log.info("[%s] listen stop", self.device_id)
             self._listening = False
             await self._finalize_utterance()
         elif state == "detect":
@@ -207,6 +215,17 @@ class Session:
 
     async def _on_binary(self, packet: bytes) -> None:
         if not self._listening:
+            # Expected while we are speaking: in realtime mode the board keeps
+            # streaming, and we deliberately ignore it so TARS does not
+            # transcribe his own voice. Anywhere else it means the two ends
+            # disagree about who is talking.
+            self._dropped_frames += 1
+            if self._mode != "realtime" and self._dropped_frames % 200 == 1:
+                log.warning(
+                    "[%s] dropped %d frames received while not listening",
+                    self.device_id,
+                    self._dropped_frames,
+                )
             return
         try:
             pcm = self._decoder.decode(packet)
@@ -333,6 +352,9 @@ class Session:
             raise
         finally:
             await self._send(protocol.tts_stop(self.session_id))
+            # Must run even when the reply was cancelled or the provider died,
+            # or a single failure leaves the board deaf until someone reboots it.
+            self._resume_listening()
 
         reply = " ".join(spoken).strip()
         if reply:
@@ -354,6 +376,20 @@ class Session:
                 if self._first_audio_at
                 else "n/a",
             )
+
+    def _resume_listening(self) -> None:
+        """Reopen capture after speaking, in realtime mode.
+
+        Turn-based modes get a fresh `listen start` from the board; realtime
+        never closed the stream, so nobody else will turn it back on.
+        """
+        if self._mode != "realtime":
+            return
+        self._utterance.clear()
+        self._silent_frames = 0
+        self._dropped_frames = 0
+        self._listening = True
+        log.debug("[%s] realtime: listening again", self.device_id)
 
     async def _say_fallback(self, text: str) -> None:
         """Speak an operational message without touching the LLM or memory."""

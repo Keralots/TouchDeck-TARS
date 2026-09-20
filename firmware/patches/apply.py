@@ -105,9 +105,11 @@ def patch_lcd_display(path: Path) -> str:
     lv_obj_set_style_pad_bottom(msg_bubble, 2, 0);
 
     lv_obj_t* msg_text = lv_label_create(msg_bubble);
-    // unscii is a bitmap terminal face, and ASCII-only -- fine for an English
-    // TARS, blank boxes for anything else.
-    lv_obj_set_style_text_font(msg_text, &lv_font_unscii_16, 0);
+    // DejaVu Sans Mono, built by deploy/build-font.sh over ASCII, Latin-1 and
+    // Latin Extended-A. LVGL's own unscii is a nicer terminal face but is
+    // ASCII-only, which would render Polish as empty boxes.
+    extern const lv_font_t font_tars_mono_16;
+    lv_obj_set_style_text_font(msg_text, &font_tars_mono_16, 0);
     {
         // Mark the speaker in text: colour alone is not readable on a small
         // panel seen at an angle.

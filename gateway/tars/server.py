@@ -161,6 +161,12 @@ class Gateway:
             OTA_PATH,
         )
 
+        # Loading Whisper takes tens of seconds; do it now rather than making
+        # the first person to speak wait for it.
+        warm_up = getattr(self.asr, "warm_up", None)
+        if callable(warm_up):
+            asyncio.create_task(self._warm_up(warm_up))
+
         if not self.config.server.auth_token:
             log.warning(
                 "auth_token is not set: any host that can reach port %d can talk "
@@ -183,6 +189,14 @@ class Gateway:
         finally:
             await runner.cleanup()
             await self.aclose()
+
+    @staticmethod
+    async def _warm_up(warm_up) -> None:
+        try:
+            await warm_up()
+        except Exception:
+            # A cold model is a slow first turn, not a reason to refuse to boot.
+            log.exception("ASR warm-up failed; it will load on first use")
 
     async def aclose(self) -> None:
         await self.asr.aclose()

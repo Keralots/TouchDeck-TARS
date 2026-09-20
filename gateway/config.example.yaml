@@ -29,11 +29,22 @@ persona:
   language: en
 
 asr:
-  provider: openai_compatible
-  base_url: http://127.0.0.1:8080/v1
-  api_key: ${ASR_API_KEY}
-  model: whisper-1
+  # Runs inside the gateway; audio never leaves the VM. Needs the asr-local
+  # extra. First start downloads the weights (~500 MB for small.en).
+  provider: faster_whisper
+  model: small.en          # base.en is ~2x faster and worse with names
+  device: cpu
+  compute_type: int8
   language: en
+  beam_size: 5
+  vad_filter: true
+
+  # Alternative: any OpenAI-compatible /audio/transcriptions endpoint.
+  # provider: openai_compatible
+  # base_url: http://127.0.0.1:8080/v1
+  # api_key: ${ASR_API_KEY}
+  # model: whisper-1
+  # language: en
 
 llm:
   provider: openai_compatible

@@ -13,6 +13,8 @@ dependencies = [
 
 [project.optional-dependencies]
 dev = ["pytest>=8.0", "pytest-asyncio>=0.24"]
+# Whisper in-process. Heavy (ctranslate2 + weights); only needed on the VM.
+asr-local = ["faster-whisper>=1.0"]
 
 [project.scripts]
 tars-gateway = "tars.__main__:main"

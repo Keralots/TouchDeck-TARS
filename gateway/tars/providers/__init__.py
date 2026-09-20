@@ -20,6 +20,18 @@ def build_asr(cfg: ProviderConfig) -> ASRProvider:
             language=cfg.get("language"),
             timeout=float(cfg.get("timeout", 30.0)),
         )
+    if cfg.provider == "faster_whisper":
+        from .asr_faster_whisper import FasterWhisperASR
+
+        return FasterWhisperASR(
+            model=cfg.get("model", "small.en"),
+            device=cfg.get("device", "cpu"),
+            compute_type=cfg.get("compute_type", "int8"),
+            language=cfg.get("language", "en"),
+            beam_size=int(cfg.get("beam_size", 5)),
+            vad_filter=bool(cfg.get("vad_filter", True)),
+            download_root=cfg.get("download_root"),
+        )
     raise ConfigError(f"unknown asr provider: {cfg.provider}")
 
 

@@ -21,7 +21,10 @@ NoNewPrivileges=true
 PrivateTmp=true
 ProtectSystem=strict
 ProtectHome=read-only
+# The SQLite memory, and the Whisper weights cache -- faster-whisper downloads
+# models on first use, which a read-only home would turn into a startup crash.
 ReadWritePaths=__REPO_DIR__/gateway/data
+ReadWritePaths=%h/.cache
 ProtectKernelTunables=true
 ProtectControlGroups=true
 RestrictSUIDSGID=true

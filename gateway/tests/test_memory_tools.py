@@ -7,6 +7,8 @@ history of the same turn. These tests pin the format that fixed it.
 
 from __future__ import annotations
 
+import json
+
 import pytest
 
 from tars.memory import Memory
@@ -51,21 +53,29 @@ async def test_an_ordinary_turn_is_untouched(memory):
 
 async def test_a_silent_tool_turn_keeps_null_content(memory):
     # The model often calls without speaking; some providers reject "" there.
+    await memory.append("dev", "user", "Zapal lampke.")
     await memory.append("dev", "assistant", "", tool_calls=CALLS)
     await memory.append("dev", "tool", "OK", tool_call_id="call_1")
     replayed = await memory.recent("dev", 10)
-    assert replayed[0]["content"] is None
+    assert replayed[1]["content"] is None
 
 
-async def test_a_result_whose_call_fell_off_the_slice_is_dropped(memory):
-    """recent() slices by row count, so a window can open mid-exchange. A tool
-    result with no preceding call is a 400 from every provider."""
-    await memory.append("dev", "assistant", "Zapalam.", tool_calls=CALLS)
-    await memory.append("dev", "tool", "OK", tool_call_id="call_1")
-    await memory.append("dev", "assistant", "[neutral] Gotowe.")
+def test_a_result_whose_call_is_missing_is_dropped():
+    """A tool result with no preceding call is a 400 from every provider.
 
-    replayed = await memory.recent("dev", 2)  # cuts the assistant call away
-    assert all(m["role"] != "tool" for m in replayed)
+    Slicing by exchange makes this unreachable through recent(), which is the
+    point of slicing that way -- but _rebuild is the last line of defence and
+    is tested directly rather than trusted."""
+    from tars.memory import _rebuild
+
+    rebuilt = _rebuild(
+        [
+            ("tool", "OK", json.dumps({"tool_call_id": "call_1"})),
+            ("assistant", "[neutral] Gotowe.", None),
+        ]
+    )
+    assert all(m["role"] != "tool" for m in rebuilt)
+    assert rebuilt == [{"role": "assistant", "content": "[neutral] Gotowe."}]
 
 
 async def test_a_call_without_its_result_is_stripped(memory):
@@ -99,3 +109,65 @@ async def test_an_old_database_without_the_column_still_opens(tmp_path):
         await store.append("dev", "assistant", "nowy", tool_calls=CALLS)
     finally:
         store.close()
+
+
+# ------------------------------------------------ counting exchanges, not rows
+
+
+async def test_recent_counts_exchanges_not_rows(memory):
+    """A house command is three rows to a conversation's two. Counting rows
+    shortened TARS's memory by a third on exactly the turns he is used for."""
+    for n in range(4):
+        await memory.append("dev", "user", f"Zapal lampke {n}.")
+        await memory.append("dev", "assistant", "Zapalam.", tool_calls=CALLS)
+        await memory.append("dev", "tool", "OK", tool_call_id="call_1")
+
+    replayed = await memory.recent("dev", 3)
+    assert [m["role"] for m in replayed].count("user") == 3
+    # ...and the oldest exchange is the one that fell off, not half of one.
+    assert replayed[0]["content"] == "Zapal lampke 1."
+
+
+async def test_mixed_exchange_shapes_each_count_once(memory):
+    await memory.append("dev", "user", "Jak leci?")
+    await memory.append("dev", "assistant", "[neutral] Bywalo gorzej.")
+    await memory.append("dev", "user", "Zapal lampke.")
+    await memory.append("dev", "assistant", "Zapalam.", tool_calls=CALLS)
+    await memory.append("dev", "tool", "OK", tool_call_id="call_1")
+    await memory.append("dev", "assistant", "[neutral] Gotowe.")
+
+    both = await memory.recent("dev", 2)
+    assert [m["role"] for m in both].count("user") == 2
+    assert len(both) == 6  # two rows for the chat, four for the command
+
+    just_one = await memory.recent("dev", 1)
+    assert [m["role"] for m in just_one].count("user") == 1
+    assert just_one[0]["content"] == "Zapal lampke."
+
+
+async def test_a_slice_always_starts_at_something_the_user_said(memory):
+    """Opening mid-exchange is what orphaned a tool result from its call, and
+    every provider rejects that outright."""
+    for n in range(3):
+        await memory.append("dev", "user", f"Pytanie {n}.")
+        await memory.append("dev", "assistant", "Robie.", tool_calls=CALLS)
+        await memory.append("dev", "tool", "OK", tool_call_id="call_1")
+
+    for limit in (1, 2, 3, 5):
+        replayed = await memory.recent("dev", limit)
+        if replayed:
+            assert replayed[0]["role"] == "user", limit
+
+
+async def test_asking_for_more_than_exists_returns_everything(memory):
+    await memory.append("dev", "user", "Jedno.")
+    await memory.append("dev", "assistant", "Odpowiedz.")
+    assert len(await memory.recent("dev", 50)) == 2
+
+
+async def test_a_runaway_exchange_cannot_flood_the_prompt(memory):
+    # No user row at all: without the cap this would replay the whole table.
+    for n in range(200):
+        await memory.append("dev", "tool", f"wynik {n}", tool_call_id="call_1")
+    replayed = await memory.recent("dev", 4)
+    assert len(replayed) <= 4 * 8

@@ -115,7 +115,13 @@ tts:
 
 memory:
   path: data/tars.db
-  # Turns of raw dialogue kept verbatim before older ones are summarised.
+  # Exchanges -- one thing you said plus everything TARS did about it -- kept
+  # verbatim before older ones are summarised. Counted in exchanges, not rows,
+  # because a house command is three or four rows to a conversation's two and
+  # counting rows quietly shortened his memory wherever tools were used.
+  #
+  # Every one of these is re-sent on every request, so this is also the biggest
+  # lever on how many turns a daily token budget buys.
   recent_turns: 12
 
 # Asserted on the board over MCP every time it connects. The board remembers

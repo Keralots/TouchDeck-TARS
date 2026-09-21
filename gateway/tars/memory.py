@@ -31,6 +31,11 @@ CREATE TABLE IF NOT EXISTS turns (
 CREATE INDEX IF NOT EXISTS turns_by_device ON turns (device_id, id DESC);
 """
 
+# Ceiling on rows per remembered exchange, so a malformed run of history cannot
+# pull an unbounded number of rows into a prompt. Eight is generous: a normal
+# exchange is two rows and a house command three or four.
+_ROWS_PER_EXCHANGE_CAP = 8
+
 
 class Memory:
     def __init__(self, path: str | Path) -> None:
@@ -84,12 +89,44 @@ class Memory:
         return _rebuild(rows)
 
     def _recent(self, device_id: str, limit: int) -> list[tuple[str, str, str | None]]:
+        """The last ``limit`` exchanges, counted in things the user said.
+
+        Not rows. An ordinary exchange is two rows, but one that touched the
+        house is three or more -- what was said, the calls, and a result per
+        call -- so counting rows quietly shortened TARS's memory by a third on
+        exactly the turns house control is used for.
+
+        Walking back to a user message also means a slice can no longer open in
+        the middle of an exchange, which is what orphaned a tool result from
+        its call.
+        """
         cursor = self._connection.execute(
             "SELECT role, content, tool_json FROM turns WHERE device_id = ? "
-            "ORDER BY id DESC LIMIT ?",
-            (device_id, limit),
+            "ORDER BY id DESC",
+            (device_id,),
         )
-        return list(reversed(cursor.fetchall()))
+        collected: list[tuple[str, str, str | None]] = []
+        # Rows are read newest first, so an exchange arrives backwards and is
+        # only known to be whole when its user message shows up. Holding them
+        # here until then is what stops a cut leaving a tool result behind
+        # without the call it answers.
+        pending: list[tuple[str, str, str | None]] = []
+        exchanges = 0
+        for row in cursor:
+            pending.append(row)
+            if row[0] == "user":
+                exchanges += 1
+                if exchanges > limit:
+                    break
+                collected.extend(pending)
+                pending = []
+            # A runaway exchange -- many tool calls, or history with no user
+            # message in it -- must not drag the whole table into a prompt.
+            if len(collected) + len(pending) >= limit * _ROWS_PER_EXCHANGE_CAP:
+                break
+        cursor.close()
+        # Whatever is still pending belongs to an exchange that did not fit.
+        return list(reversed(collected))
 
     async def forget(self, device_id: str) -> int:
         async with self._lock:

@@ -23,7 +23,9 @@ audio:
 
 persona:
   name: TARS
-  # "auto" answers in whichever language you spoke; "en" or "pl" pin it.
+  # "auto" answers in whichever language you spoke; "en" or "pl" pin it, and
+  # a pinned language also pins the voice -- otherwise an English reply to a
+  # Polish question gets read aloud by the Polish speaker.
   # TARS is American in the film, so English stays the default character.
   # Interstellar's settings. TARS ships at 90% honesty and a humor setting the
   # crew keeps adjusting. Both are live-tunable through the settings tool.

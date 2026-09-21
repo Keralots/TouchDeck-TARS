@@ -361,8 +361,14 @@ class Session:
             log.debug("[%s] discarding non-speech transcript %r", self.device_id, text)
             return
 
-        # The reply is spoken in whatever language the question was asked in.
-        self._language = transcript.language
+        # The voice follows the language TARS *answers* in, which is not always
+        # the one he was asked in. With persona.language pinned, a Polish
+        # question gets an English reply -- and picking the voice off the
+        # transcript would have that English read aloud by a Polish speaker.
+        if self.config.persona.language == "auto":
+            self._language = transcript.language
+        else:
+            self._language = self.config.persona.language
 
         log.info(
             "[%s] heard in %.2fs [%s]: %s",

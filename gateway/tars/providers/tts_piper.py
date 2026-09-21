@@ -33,9 +33,11 @@ _VOICE_BASE = "https://huggingface.co/rhasspy/piper-voices/resolve/main"
 # Where each known voice lives in the upstream tree, so a voice name is enough
 # to configure. Anything else must be downloaded by hand into voice_dir.
 _KNOWN_VOICES = {
+    "pl_PL-bass-high": "pl/pl_PL/bass/high",
     "pl_PL-darkman-medium": "pl/pl_PL/darkman/medium",
     "pl_PL-gosia-medium": "pl/pl_PL/gosia/medium",
     "pl_PL-mc_speech-medium": "pl/pl_PL/mc_speech/medium",
+    "pl_PL-mls_6892-low": "pl/pl_PL/mls_6892/low",
     "en_US-ryan-high": "en/en_US/ryan/high",
     "en_US-ryan-medium": "en/en_US/ryan/medium",
     "en_US-ryan-low": "en/en_US/ryan/low",

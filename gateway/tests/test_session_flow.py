@@ -329,8 +329,11 @@ async def test_noise_without_speech_is_not_a_turn(wired):
 
 @pytest.mark.asyncio
 async def test_reply_is_spoken_in_the_language_it_was_asked_in(wired):
-    # A Polish question answered by an American voice is worse than either.
+    # A Polish question answered by an American voice is worse than either --
+    # when TARS is answering in Polish. Following the speaker is what "auto"
+    # means; a pinned language pins the voice with it.
     session, _, asr, _, tts, _ = wired
+    session.config.persona.language = "auto"
     asr.text = "Ile masz humoru?"
     asr.language = "pl"
 
@@ -561,3 +564,25 @@ async def test_a_failed_action_is_not_offered_as_a_referent(wired):
 
     await speak_one_turn(session)
     assert session._last_device is None
+
+
+@pytest.mark.asyncio
+async def test_a_pinned_language_also_pins_the_voice(wired, tmp_path):
+    """Speak Polish, get an English answer -- but the voice is chosen from the
+    transcript, so without this the English comes out in a Polish accent."""
+    session, _, asr, _, tts, _ = wired
+    session.config.persona.language = "en"
+    asr.text, asr.language = "Zapal lampke na biurku.", "pl"
+
+    await speak_one_turn(session)
+    assert tts.languages and set(tts.languages) == {"en"}
+
+
+@pytest.mark.asyncio
+async def test_auto_still_follows_the_speaker(wired):
+    session, _, asr, _, tts, _ = wired
+    session.config.persona.language = "auto"
+    asr.text, asr.language = "Zapal lampke na biurku.", "pl"
+
+    await speak_one_turn(session)
+    assert set(tts.languages) == {"pl"}

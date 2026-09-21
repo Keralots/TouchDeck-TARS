@@ -142,6 +142,9 @@ class Session:
         self._language: str | None = None
         self._reply_task: asyncio.Task[None] | None = None
         self._first_audio_at: float | None = None
+        # What the house last did, so "turn it off" has something to mean.
+        # Not history -- one device name, replaced each time.
+        self._last_device: str | None = None
         self._mcp = McpClient(self._send_mcp, label=device_id)
         self._setup_task: asyncio.Task[None] | None = None
 
@@ -395,7 +398,9 @@ class Session:
         # Started before the persona streams, so the decision matures while
         # TARS is already talking: house control costs nothing in first audio.
         routing = (
-            asyncio.create_task(self._router.route(text)) if self._router else None
+            asyncio.create_task(self._router.route(text, self._last_device))
+            if self._router
+            else None
         )
 
         # What was said before any tool ran. Everything after it belongs to the
@@ -579,6 +584,10 @@ class Session:
                 json.dumps(call.arguments, ensure_ascii=False),
                 outcome,
             )
+            # Only a call that actually landed is worth pointing "it" at.
+            target = call.arguments.get("device") or call.arguments.get("place")
+            if target and outcome.startswith("OK"):
+                self._last_device = str(target)
             results.append(
                 {"role": "tool", "tool_call_id": call.id, "content": outcome}
             )

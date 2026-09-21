@@ -458,9 +458,11 @@ class SpyRouter:
     def __init__(self, calls=None) -> None:
         self.calls = calls or []
         self.asked: list[str] = []
+        self.referents: list[str | None] = []
 
-    async def route(self, text: str):
+    async def route(self, text: str, referent: str | None = None):
         self.asked.append(text)
+        self.referents.append(referent)
         return list(self.calls)
 
 
@@ -508,7 +510,7 @@ async def test_a_dead_router_still_leaves_tars_talking(wired):
     wire_home(wired, llm, home)
 
     class DeadRouter:
-        async def route(self, text):
+        async def route(self, text, referent=None):
             return []  # ToolRouter swallows its own failures
 
     session._router = DeadRouter()
@@ -516,3 +518,46 @@ async def test_a_dead_router_still_leaves_tars_talking(wired):
 
     assert any("Bywalo gorzej" in line for line in tts.spoken)
     assert home.dispatched == []
+
+
+@pytest.mark.asyncio
+async def test_the_next_turn_knows_what_it_refers_to(wired):
+    """"Turn it off" is how anyone follows up a command, and the router is sent
+    no conversation, so the session has to carry the referent itself."""
+    session, *_ = wired
+    call = ToolCall(id="r1", name="set_switch",
+                    arguments={"device": "ceiling_light", "state": "on"})
+
+    class RecordingRouter:
+        def __init__(self):
+            self.referents = []
+            self.calls = [call]
+
+        async def route(self, text, referent=None):
+            self.referents.append(referent)
+            out, self.calls = self.calls, []
+            return out
+
+    router = RecordingRouter()
+    wire_home(wired, FakeLLM(["[confident] Zapalam."]), SpyHome())
+    session._router = router
+
+    await speak_one_turn(session)
+    assert router.referents == [None]      # nothing acted on yet
+    assert session._last_device == "ceiling_light"
+
+    await speak_one_turn(session)
+    assert router.referents[-1] == "ceiling_light"
+
+
+@pytest.mark.asyncio
+async def test_a_failed_action_is_not_offered_as_a_referent(wired):
+    session, *_ = wired
+    call = ToolCall(id="r1", name="set_switch",
+                    arguments={"device": "ceiling_light", "state": "on"})
+    wire_home(wired, FakeLLM(["[neutral] Probuje."], then=["[concerned] Nie idzie."]),
+              SpyHome(outcome="FAILED: the house did not respond (timed out)"))
+    session._router = SpyRouter([call])
+
+    await speak_one_turn(session)
+    assert session._last_device is None

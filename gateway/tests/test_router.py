@@ -111,3 +111,48 @@ def test_an_incomplete_block_fails_loudly_at_startup():
     home = build_home(HOME_RAW)
     with pytest.raises(ValueError, match="base_url and model"):
         build_router({"base_url": "x"}, home)
+
+
+# --------------------------------------------------------- resolving pronouns
+
+
+def test_the_referent_reaches_the_model_when_there_is_one():
+    """Observed in real use: "you can turn it off" right after switching the
+    ceiling light on produced a 400 -- tool_choice required, and nothing in the
+    request said what "it" was, so the model could not choose and the light
+    stayed on."""
+    router = make_router()
+    sent = {}
+
+    class FakeResponse:
+        status = 200
+
+        async def json(self):
+            return reply([])
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *a):
+            return False
+
+    class FakeSession:
+        def post(self, url, json=None):
+            sent.update(json)
+            return FakeResponse()
+
+    async def http():
+        return FakeSession()
+
+    router._http = http
+
+    import asyncio
+
+    asyncio.run(router.route("Turn it off.", "ceiling_light"))
+    systems = [m["content"] for m in sent["messages"] if m["role"] == "system"]
+    assert any("ceiling_light" in c for c in systems)
+
+    sent.clear()
+    asyncio.run(router.route("Turn it off."))
+    systems = [m["content"] for m in sent["messages"] if m["role"] == "system"]
+    assert not any("last device touched" in c for c in systems)

@@ -94,8 +94,18 @@ class ToolRouter:
             )
         return self._session
 
-    async def route(self, text: str) -> list[ToolCall]:
+    async def route(self, text: str, referent: str | None = None) -> list[ToolCall]:
         """Decide what the sentence asks the house to do. Never raises.
+
+        ``referent`` names the device this conversation last acted on. The
+        router is given no conversation on purpose -- history is what collapsed
+        tool use to 2/9 -- but "you can turn it off" is the most natural way
+        anyone follows up a command, and with nothing to resolve "it" against
+        the model cannot choose at all. Groq answers a required tool choice it
+        cannot make with a 400, so the lamp simply stays on.
+
+        One line naming the last device is not a conversation. It is the
+        smallest thing that makes a pronoun mean something.
 
         A router that cannot be reached must cost the user a device, not a
         reply: TARS still speaks, the lamp simply does not move, and the log
@@ -112,6 +122,19 @@ class ToolRouter:
             "tool_choice": "required",
             "messages": [
                 {"role": "system", "content": _SYSTEM},
+                *(
+                    [
+                        {
+                            "role": "system",
+                            "content": (
+                                "For resolving words like it, that or this: "
+                                f"the last device touched here was {referent}."
+                            ),
+                        }
+                    ]
+                    if referent
+                    else []
+                ),
                 {"role": "user", "content": text},
             ],
         }
@@ -121,7 +144,15 @@ class ToolRouter:
             async with session.post(self._url, json=body) as response:
                 if response.status != 200:
                     detail = (await response.text())[:200]
-                    log.warning("router %s: %s", response.status, detail)
+                    if "tool_use_failed" in detail:
+                        # Required a choice, could not make one. Usually an
+                        # unresolved pronoun, occasionally a sentence that only
+                        # looks like a command. Either way: touch nothing.
+                        log.info(
+                            "router could not resolve %r to a device", text[:60]
+                        )
+                    else:
+                        log.warning("router %s: %s", response.status, detail)
                     return []
                 payload = await response.json()
         except (aiohttp.ClientError, asyncio.TimeoutError) as exc:

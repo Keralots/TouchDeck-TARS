@@ -16,11 +16,40 @@ You speak -> dual mics -> Wi-Fi -> VM -> AI -> Wi-Fi -> speaker.
 - [x] Console-style transcript, no avatar, Polish-capable mono font
 - [x] `server.auth_token` enforced
 - [x] Latency: 12.3s -> ~0.9s to first audio
+- [x] Home control — nine Home Assistant entities behind an allowlist, plus
+      four climate sensors, decided by a separate router model
 - [ ] Voice tuning — raspier and faster, judged through the board's speaker
 - [ ] Wake word (still the Chinese `wn9_nihaoxiaozhi`)
 - [ ] Strip the Chinese fonts and emoji from the assets partition
 
 **Cost: 0 zł.** Hardware was on hand; Groq, Whisper and Piper are free.
+
+### House control
+
+TARS switches nine things and reads four thermometers. The allowlist generates
+the tool schema, so the 3D printer and the dishwasher are unreachable by
+construction rather than by instruction, and no `entity_id` ever reaches a
+prompt.
+
+Choosing the tool is not the persona's job. Measured on this allowlist, the
+persona model picks correctly 5/9 with an empty history and 2/9 once a
+conversation has any -- in plain text, with annotations, and with proper
+`tool_calls` alike. Two independent causes were found and fixed first: the
+persona told the model to begin every reply with an emotion tag, which is an
+instruction to start with text and therefore never to call a tool (1/4 -> 4/4
+on rewording), and memory stored tool turns as bare sentences, which taught the
+model that speaking is acting (5/9 -> 0/9). The ceiling still sat near half.
+
+So `gpt-oss-20b` routes: no persona, no history, `tool_choice="required"`, and a
+`no_action` tool so abstention is available. It scored 12/12 on commands and
+8/8 on sentences that only look like commands, including "turn off the 3D
+printer". It runs concurrently with the persona's stream, so first audio is
+unchanged, and its daily token budget is separate -- when the persona model is
+spent, the house still obeys and TARS says why he cannot answer.
+
+Gemini was measured as an alternative on the same day and rejected: 14.5 s,
+12.2 s, then a 503 after 76.9 s, and `reasoning_effort: none` did not stop it
+spending an entire token budget thinking before saying nothing.
 
 ### Measured latency budget
 

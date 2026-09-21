@@ -70,16 +70,66 @@ by ear; below about 0.85 it stops sounding like a person.
 **`persona.humor` / `persona.honesty`** — rewrite the system prompt rather than
 selecting between prompts, so the voice stays continuous across the range.
 
-## Swapping providers
+## Swapping the talking model
+
+Two blocks sit in `config.yaml` under `llm:`, exactly one uncommented. Comment
+the active one, uncomment the other, then restart:
+
+```bash
+sudo systemctl restart tars-gateway
+```
+
+Check which one took effect — the log line names it, and so does:
+
+```bash
+cd ~/TARS/gateway && .venv/bin/python -c "from tars.config import Config; c=Config.load('config.yaml'); print(c.llm.require('model'))"
+```
+
+**Groq caps each model at 200k tokens per day and 8k per minute.** Spend qwen's
+allowance and TARS goes quiet until it resets; the 429 body says so explicitly,
+while the `x-ratelimit-*` headers only describe the per-minute bucket and look
+healthy. The tool schema is ~870 tokens on every request that carries one,
+which is most of why a day's budget disappears faster than it used to.
+
+The limits are **per model**, so the router running on `gpt-oss-20b` has its own
+allowance and keeps working when the persona model has none left. A turn in that
+state still switches the lamp; TARS just says he cannot speak.
+
+**Gemini is not the fallback it looks like.** Measured 2026-09-21 on a
+three-word prompt: 14.5 s, 12.2 s, then a 503 after 76.9 s. Worse than the
+latency, `reasoning_effort: none` does not stop it thinking on
+`gemini-3.6-flash` — it returned `finish_reason: length` with
+`completion_tokens: 0`, having spent the entire budget before saying anything.
+The block stays in the config as a documented dead end.
+
+## Swapping other providers
 
 Everything is behind an interface in `tars/providers/`. The defaults target
-OpenAI-compatible HTTP, so these all work with a config change alone:
+OpenAI-compatible HTTP, so these work with a config change alone:
 
 | Want | `base_url` |
 |---|---|
-| Gemini (free tier) | `https://generativelanguage.googleapis.com/v1beta/openai` |
 | Local Whisper | whatever speaches / faster-whisper-server exposes |
 | Ollama | `http://host:11434/v1` |
 
 Adding a genuinely different backend means a module next to the others and a
 branch in `tars/providers/__init__.py`.
+
+## House control
+
+`home_assistant:` is an allowlist, and it *generates* the tool schema rather
+than filtering what the model produces: an entity that is not listed has no
+name the model could say. No `entity_id` reaches a prompt. See the block in
+`config.example.yaml` for the shape, and add a device in four lines.
+
+`router:` names the model that decides which tool to call. It is deliberately
+not the persona model: measured on this allowlist, the persona picks the right
+tool 5/9 with an empty history and 2/9 once a conversation has any, in every
+memory format tried, while `gpt-oss-20b` scored 12/12 with 8/8 correct
+abstentions. The router sees no persona and no history, runs with
+`tool_choice="required"` plus a `no_action` tool, and runs concurrently with the
+persona's stream so first audio is unchanged.
+
+Without a `router:` block the persona keeps the tools itself. That path works
+and is tested, but the gateway logs a warning at startup, because the numbers
+above are what it is choosing.

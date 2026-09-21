@@ -24,11 +24,23 @@ class OpenAICompatibleASR(ASRProvider):
         api_key: str | None = None,
         language: str | None = None,
         timeout: float = 30.0,
+        prompt: str | None = None,
     ) -> None:
         self._url = base_url.rstrip("/") + "/audio/transcriptions"
         self._model = model
         self._api_key = api_key
         self._language = language
+        # Whisper biases decoding toward the vocabulary and phrasing in this
+        # string. It earns its keep on short imperatives, which arrive with no
+        # context: "Zgas lampke" came back as "Zdac lampke" without it.
+        #
+        # It cuts both ways, and dangerously here. Whisper already invents
+        # plausible words for near-silence, and a prompt full of commands
+        # makes the invented words *commands* -- a phantom "zapal lampke" that
+        # actually switches a lamp. The voiced-frame threshold in session.py is
+        # what stands between that and the relay, so leave this unset unless
+        # misheard commands are a measured problem.
+        self._prompt = prompt
         self._timeout = aiohttp.ClientTimeout(total=timeout)
         self._session: aiohttp.ClientSession | None = None
 
@@ -59,6 +71,8 @@ class OpenAICompatibleASR(ASRProvider):
         form.add_field("response_format", "verbose_json")
         if self._language:
             form.add_field("language", self._language)
+        if self._prompt:
+            form.add_field("prompt", self._prompt)
 
         try:
             session = await self._http()

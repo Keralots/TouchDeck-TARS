@@ -68,3 +68,37 @@ def test_language_labels_are_normalised():
     assert normalise_language("") is None
     assert normalise_language(None) is None
     assert Transcript("Cześć", "Polish").language == "pl"
+
+
+def test_emotion_tag_is_scoped_to_speech_not_to_every_reply():
+    """Measured, not stylistic: "begin every reply with a tag" told the model to
+    start with text, and once it started with text it never emitted a tool call.
+    Tool accuracy went 1/4 -> 4/4 on the wording below, with the tag still
+    present on every conversational turn. Do not put "every reply" back.
+    """
+    prompt = Persona().system_prompt()
+    assert "Begin every reply with exactly one emotion tag" not in prompt
+    assert "When you speak, your spoken words begin with exactly one emotion tag" in prompt
+    assert "A tool call is not speech and carries no tag" in prompt
+
+
+def test_house_clause_appears_only_when_there_is_a_house():
+    assert "You control part of a real house" not in Persona().system_prompt()
+
+
+def test_the_persona_is_told_what_it_controls():
+    """Without a device list TARS answers "I have no access to that lamp" while
+    the router is switching the lamp on. Measured, on real hardware."""
+    with_house = Persona()
+    with_house.house_devices = "- desk_lamp: The desk lamp in the office."
+    prompt = with_house.system_prompt()
+    assert "You control part of a real house" in prompt
+    assert "desk_lamp: The desk lamp in the office." in prompt
+    assert "Never claim you lack access to something on that list" in prompt
+
+
+def test_brevity_survives_the_tool_fix():
+    # The brevity clause is the character, not an obstacle: the tag wording
+    # explained the whole 1/4 -> 4/4 jump, so this stayed untouched.
+    prompt = Persona().system_prompt()
+    assert "Two or three sentences is a long answer" in prompt

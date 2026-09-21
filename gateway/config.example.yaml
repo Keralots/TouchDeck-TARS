@@ -125,3 +125,132 @@ device:
   volume: 90
   theme: dark
   brightness: 75
+
+# Home Assistant. TARS controls exactly what is listed here and nothing else.
+#
+# The allowlist is not a filter applied to the model's output -- it *generates*
+# the tool schema, so an entity that is absent has no name the model could say.
+# No entity_id ever reaches the prompt: the model says "desk_lamp", the gateway
+# knows which relay that is. Adding a device is four lines here, no code.
+#
+# Keys stay English because they are identifiers -- they appear in logs and in
+# the code. Polish goes in `aliases`, which is folded into the tool description.
+# The model maps "czas na film" onto cinema without help; it cannot infer that
+# a lamp is called "Stol" or a blind "Roleta Duza". Those are proper nouns.
+home_assistant:
+  enabled: true
+  base_url: http://homeassistant.local:8123
+  token: ${HA_TOKEN}
+  # Short on purpose. A lamp that has not answered in four seconds is not going
+  # to, and TARS waiting on it holds up the whole turn.
+  timeout: 4.0
+
+  switches:
+    cinema:
+      entity_id: input_boolean.kino_mode
+      description: >-
+        Cinema mode. Turns on the projector, switches the amplifier to AUX and
+        drops the living room lights. Takes about 20 seconds to finish.
+      aliases: ["kino", "tryb kino", "kino mode", "czas na film", "film",
+                "seans", "movie time", "movie mode"]
+    standing_lamp:
+      entity_id: switch.living_room_wall_switch_left
+      description: The standing lamp in the living room.
+      aliases: ["lampa stojaca", "stojaca", "lampa w salonie"]
+    table_lamp:
+      entity_id: switch.living_room_wall_switch_right
+      description: The table lamp in the living room.
+      aliases: ["stol", "lampa przy stole", "lampka na stole", "lampa nad stolem"]
+    desk_lamp:
+      entity_id: switch.tasmota_a1b2c3_switch_relay_4
+      description: The desk lamp in the office.
+      aliases: ["lampka", "lampka na biurku", "lampa na biurku", "biurko"]
+    ceiling_light:
+      entity_id: switch.office_ceiling_switch
+      description: The ceiling light in the office.
+      aliases: ["sufitowka", "gorne swiatlo", "swiatlo w biurze",
+                "swiatlo pod sufitem", "zyrandol"]
+    led_bars:
+      # One group entity covering both bars; Home Assistant fans it out.
+      entity_id: light.led_bars
+      description: The two LED light bars in the office.
+      aliases: ["bary", "led bary", "listwy led", "bar light", "lampy led"]
+    backlight:
+      # Group of the two monitor RGB strips.
+      entity_id: light.monitor_rgb_lights
+      description: The RGB backlight behind the office monitors.
+      aliases: ["podswietlenie", "podswietlenie monitorow", "rgb",
+                "swiatlo za monitorem"]
+
+  covers:
+    big_blind:
+      entity_id: cover.office_blind_large
+      description: The large roller blind in the office.
+      aliases: ["duza roleta", "roleta duza", "duza zaluzja"]
+    small_blind:
+      entity_id: cover.office_blind_small
+      description: The small roller blind in the office.
+      aliases: ["mala roleta", "roleta mala", "mala zaluzja"]
+    blinds:
+      # "Open the blinds" is the common form and it means both of them.
+      entity_ids:
+        - cover.office_blind_large
+        - cover.office_blind_small
+      description: Both office roller blinds together.
+      aliases: ["rolety", "zaluzje", "wszystkie rolety", "obie rolety"]
+
+  # Read-only. Ambient sensors only -- the house also reports Zigbee chip
+  # temperatures, phone batteries and filament dryers, and none of those are
+  # what anyone means by "how warm is it".
+  climate:
+    living_room:
+      description: the living room
+      temperature: sensor.living_room_temperature
+      humidity: sensor.living_room_humidity
+      aliases: ["salon", "pokoj dzienny"]
+    bedroom:
+      description: the bedroom
+      temperature: sensor.bedroom_temperature
+      humidity: sensor.bedroom_humidity
+      aliases: ["sypialnia"]
+    office:
+      description: the office
+      temperature: sensor.office_temperature
+      humidity: sensor.office_humidity
+      aliases: ["biuro", "gabinet", "pracownia"]
+    outside:
+      description: outside, on the balcony
+      temperature: sensor.balcony_temperature
+      humidity: sensor.balcony_humidity
+      aliases: ["balkon", "na zewnatrz", "dwor", "na dworze"]
+
+# Which model decides *what to do*, as opposed to what to say.
+#
+# TARS's own model was picked for character over obedience, and that cuts both
+# ways: measured on this allowlist it chooses the right tool 5/9 with an empty
+# history and 2/9 once a conversation has any history at all -- in every memory
+# format tried. Two separate causes were found and fixed before this block
+# existed (the emotion-tag rule, and storing tool turns as plain text) and the
+# ceiling still sat near half.
+#
+# So the router sees no persona and no history: a bare instruction, the tool
+# schema, one sentence, and tool_choice="required" so that talking instead of
+# acting is not available to it. Measured, 20 calls each:
+#
+#   gpt-oss-20b    commands 12/12   abstentions 8/8   mean 0.45s
+#   gpt-oss-120b   commands 12/12   abstentions 8/8   mean 0.48s
+#
+# gpt-oss-20b was rejected as a *persona* for reciting its own system prompt.
+# Obedience is the wrong quality for the voice and exactly the right one here.
+#
+# It runs concurrently with the persona's stream, so first audio is unchanged,
+# and its own daily token limit is separate -- a second model adds budget
+# rather than dividing it.
+router:
+  enabled: true
+  base_url: https://api.groq.com/openai/v1
+  api_key: ${GROQ_API_KEY}
+  model: openai/gpt-oss-20b
+  # Short: the reply is already being spoken. A router that has not answered
+  # by now has missed its turn, and the lamp waits for the next sentence.
+  timeout: 8.0

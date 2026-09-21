@@ -123,6 +123,11 @@ class Config:
     memory: MemoryConfig
     device: DeviceConfig
     root: Path
+    # Kept as the raw mapping: the allowlist is data, not settings, and every
+    # shape of it is validated in one place by homeassistant.build().
+    home_assistant: dict[str, Any] = field(default_factory=dict)
+    # Which model decides *what to do*, as opposed to what to say.
+    router: dict[str, Any] = field(default_factory=dict)
 
     @classmethod
     def load(cls, path: str | Path) -> "Config":
@@ -140,6 +145,8 @@ class Config:
             memory=MemoryConfig(**raw.get("memory", {})),
             device=DeviceConfig(**raw.get("device", {})),
             root=path.parent,
+            home_assistant=raw.get("home_assistant") or {},
+            router=raw.get("router") or {},
         )
 
     def resolve(self, relative: str) -> Path:

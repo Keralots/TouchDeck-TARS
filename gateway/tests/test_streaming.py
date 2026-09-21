@@ -92,3 +92,44 @@ def test_stock_hallucinations_are_rejected():
 def test_short_real_answers_survive():
     for real in ("Oh.", "No.", "Yes", "42", "Stop.", "TARS?"):
         assert is_speech(real) is True
+
+
+# --------------------------------------------------- hallucinated tool markup
+
+
+from tars.session import _speakable  # noqa: E402
+
+
+def test_plain_speech_passes_through_untouched():
+    text = "[neutral] Zapalam lampke na biurku."
+    assert _speakable(text) == (text, False)
+
+
+def test_tool_markup_is_cut_off_the_spoken_part():
+    """Observed on real hardware: with the router deciding, the persona is sent
+    no tool schema, and qwen emits the syntax as prose anyway. It reached the
+    speech engine and TARS read XML aloud."""
+    spoken, markup = _speakable(
+        "Zapalam.<tool_call><function=set_switch><parameter=device>desk_lamp"
+    )
+    assert spoken == "Zapalam."
+    assert markup is True
+
+
+def test_every_marker_shape_is_caught():
+    for opener in ("<tool_call>", "<function=x>", "<parameter=y>", "<|tool|>"):
+        spoken, markup = _speakable("Gotowe." + opener)
+        assert markup is True, opener
+        assert spoken == "Gotowe.", opener
+
+
+def test_a_reply_that_is_only_markup_speaks_nothing():
+    spoken, markup = _speakable("<tool_call><function=set_switch>")
+    assert spoken == ""
+    assert markup is True
+
+
+def test_ordinary_angle_brackets_are_not_markup():
+    # TARS is allowed to say "less than" without being silenced.
+    text = "Temperatura spadla ponizej 20 stopni."
+    assert _speakable(text) == (text, False)

@@ -21,7 +21,9 @@ from aiohttp import web
 from websockets.asyncio.server import ServerConnection, serve
 
 from .config import Config
+from .homeassistant import build as build_home
 from .memory import Memory
+from .router import build as build_router
 from .persona import Persona
 from .providers import build_asr, build_llm, build_tts
 from .session import Session
@@ -45,6 +47,10 @@ class Gateway:
         self.asr = build_asr(config.asr)
         self.llm = build_llm(config.llm)
         self.tts = build_tts(config.tts)
+        self.home = build_home(config.home_assistant)
+        # The persona only mentions the house when there is a house to mention.
+        self.persona.house_devices = self.home.describe() if self.home else ""
+        self.router = build_router(config.router, self.home)
         self._sessions: dict[str, Session] = {}
         self._last_snapshot: Path | None = None
 
@@ -83,6 +89,8 @@ class Gateway:
             tts=self.tts,
             memory=self.memory,
             persona=self.persona,
+            home=self.home,
+            router=self.router,
         )
         self._sessions[device_id] = session
         try:
@@ -239,6 +247,9 @@ class Gateway:
             if callable(warm_up):
                 asyncio.create_task(self._warm_up(name, warm_up))
 
+        if self.home is not None:
+            asyncio.create_task(self._check_home())
+
         if not self.config.server.auth_token:
             log.warning(
                 "auth_token is not set: any host that can reach port %d can talk "
@@ -262,6 +273,39 @@ class Gateway:
             await runner.cleanup()
             await self.aclose()
 
+    async def _check_home(self) -> None:
+        """Prove the Home Assistant token at boot, not at the first command.
+
+        A dead integration must announce itself in the service log. The
+        alternative is TARS saying "done" to a command that went nowhere,
+        which is worse than saying he cannot reach the house.
+        """
+        assert self.home is not None
+        try:
+            message = await self.home.ping()
+        except Exception as exc:
+            log.error(
+                "Home Assistant unreachable at %s (%s); house control will "
+                "fail until this is fixed",
+                self.home.base_url,
+                exc,
+            )
+            return
+        if self.router is None:
+            log.warning(
+                "no router configured: the persona model decides tool use, "
+                "which measured 2/9 on this allowlist once a conversation has "
+                "any history"
+            )
+        log.info(
+            "Home Assistant at %s: %s -- %d switches, %d blinds, %d sensors",
+            self.home.base_url,
+            message,
+            len(self.home.switches),
+            len(self.home.covers),
+            len(self.home.climate),
+        )
+
     @staticmethod
     async def _warm_up(name: str, warm_up) -> None:
         try:
@@ -274,4 +318,8 @@ class Gateway:
         await self.asr.aclose()
         await self.llm.aclose()
         await self.tts.aclose()
+        if self.home is not None:
+            await self.home.aclose()
+        if self.router is not None:
+            await self.router.aclose()
         self.memory.close()

@@ -10,6 +10,7 @@ from .base import (
     ASRProvider,
     LLMProvider,
     ProviderUnavailable,
+    ToolCall,
     Transcript,
     TTSProvider,
 )
@@ -25,6 +26,7 @@ def build_asr(cfg: ProviderConfig) -> ASRProvider:
             api_key=cfg.get("api_key"),
             language=cfg.get("language"),
             timeout=float(cfg.get("timeout", 30.0)),
+            prompt=cfg.get("prompt"),
         )
     if cfg.provider == "faster_whisper":
         from .asr_faster_whisper import FasterWhisperASR
@@ -87,6 +89,7 @@ __all__ = [
     "Transcript",
     "LLMProvider",
     "TTSProvider",
+    "ToolCall",
     "ProviderUnavailable",
     "build_asr",
     "build_llm",

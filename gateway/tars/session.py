@@ -19,11 +19,19 @@ from websockets.exceptions import ConnectionClosed
 from . import protocol
 from .audio import VoiceEffects, iter_frames, rms_dbfs, transcode
 from .config import Config
+from .homeassistant import READ_TOOLS, HomeAssistant
 from .mcp import McpClient, McpError
 from .memory import Memory
 from .opus import Decoder, Encoder
 from .persona import Persona, split_emotion
-from .providers import ASRProvider, LLMProvider, ProviderUnavailable, TTSProvider
+from .router import ToolRouter
+from .providers import (
+    ASRProvider,
+    LLMProvider,
+    ProviderUnavailable,
+    ToolCall,
+    TTSProvider,
+)
 
 log = logging.getLogger(__name__)
 
@@ -55,6 +63,37 @@ _MIN_VOICED_FRAMES = 6  # ~360 ms of speech-level audio
 # microphone into it means TARS transcribes his own voice.
 _PLAYBACK_DRAIN_S = 0.8
 
+# Models trained to call tools emit the syntax whether or not any tools were
+# offered. With the router deciding, the persona is sent no schema at all, and
+# qwen answers "Zapalam.<tool_call><function=set_switch><parameter=device>..."
+# -- prose first, then markup the provider has no reason to parse, which sails
+# straight into the speech engine. Observed on real hardware: TARS reading XML
+# aloud while the router quietly did the actual work.
+#
+# The markup always trails the sentence, so the first marker ends the speakable
+# part of the turn.
+_TOOL_MARKUP = re.compile(
+    # No backslash escapes on purpose: this pattern has been mangled twice
+    # by shell round-trips, once into a literal backspace that silently
+    # stopped it matching. [ ] is a space, the lookahead is a word boundary.
+    "<[ ]*/?[ ]*[|]?[ ]*"
+    "(?:tool_call|tool_use|function|parameter|tool)"
+    "(?![a-z0-9_])",
+    re.IGNORECASE,
+)
+
+
+def _speakable(text: str) -> tuple[str, bool]:
+    """Cut a reply at the first sign of tool syntax.
+
+    Returns the part worth speaking and whether markup was seen. Once it starts
+    there is nothing but markup left, so the caller stops consuming the turn.
+    """
+    match = _TOOL_MARKUP.search(text)
+    if not match:
+        return text, False
+    return text[: match.start()], True
+
 
 class Session:
     def __init__(
@@ -68,6 +107,8 @@ class Session:
         tts: TTSProvider,
         memory: Memory,
         persona: Persona,
+        home: HomeAssistant | None = None,
+        router: ToolRouter | None = None,
     ) -> None:
         self.websocket = websocket
         self.device_id = device_id
@@ -79,6 +120,8 @@ class Session:
         self._tts = tts
         self._memory = memory
         self._persona = persona
+        self._home = home
+        self._router = router
 
         self._effects = VoiceEffects(**(config.tts.get("effects") or {}))
         self._decoder = Decoder(config.audio.input_sample_rate)
@@ -335,57 +378,72 @@ class Session:
 
         await self._send(protocol.tts_start(self.session_id))
         spoken: list[str] = []
-        emotion_sent = False
-        buffer = ""
         self._first_audio_at = None
         asr_done = time.monotonic()
         first_token_at: float | None = None
 
+        # With a router, the persona is never offered tools: it measured
+        # unreliable at using them once a conversation had any history, and the
+        # schema costs ~870 tokens on every turn of a capped daily budget.
+        # Without one the persona keeps them -- worse, but better than nothing.
+        # Both paths converge on the same _act_on.
+        if self._router:
+            tools = None
+        else:
+            tools = self._home.tool_schemas() if self._home else None
+
+        # Started before the persona streams, so the decision matures while
+        # TARS is already talking: house control costs nothing in first audio.
+        routing = (
+            asyncio.create_task(self._router.route(text)) if self._router else None
+        )
+
+        # What was said before any tool ran. Everything after it belongs to the
+        # follow-up turn, and the two are stored separately so the history
+        # replays in the order it happened.
+        said_before_tools = 0
+
         try:
-            async for delta in self._llm.complete(messages):
-                if first_token_at is None:
-                    first_token_at = time.monotonic()
-                buffer += delta
-                if not emotion_sent and "]" in buffer:
-                    mood, buffer = split_emotion(buffer)
-                    await self._send(protocol.emotion(self.session_id, mood))
-                    emotion_sent = True
-                if not emotion_sent:
-                    # Hold everything back until the tag resolves, otherwise the
-                    # tag itself gets spoken.
-                    continue
+            calls: list[ToolCall] = []
+            voiceless = False
+            try:
+                calls, first_token_at = await self._stream_reply(
+                    messages, tools, spoken
+                )
+            except ProviderUnavailable as exc:
+                # The router is a different service on a different quota. A
+                # mute TARS should still switch the lamp he was asked to
+                # switch -- the command was understood, only the reply is lost.
+                log.error("[%s] LLM unavailable: %s", self.device_id, exc)
+                voiceless = True
 
-                # Until something has been said, break at the first clause
-                # boundary rather than waiting for a full stop. A long opening
-                # sentence otherwise holds the whole reply back.
-                if not spoken:
-                    head, buffer = _first_chunk(buffer)
-                    if head:
-                        spoken.append(head)
-                        await self._speak(head)
-                        continue
+            if routing is not None:
+                calls = await routing
+                routing = None
 
-                sentences, buffer = _drain_sentences(buffer)
-                for sentence in sentences:
-                    spoken.append(sentence)
-                    await self._speak(sentence)
+            if calls:
+                # Stays 0 on an ordinary turn, so the whole reply is recorded
+                # the plain way; only a tool turn splits into two records.
+                said_before_tools = len(spoken)
+                await self._act_on(
+                    calls, messages, spoken, said_before_tools, mute=voiceless
+                )
 
-            if not emotion_sent:
-                mood, buffer = split_emotion(buffer)
-                await self._send(protocol.emotion(self.session_id, mood))
-
-            tail = buffer.strip()
-            if tail:
-                spoken.append(tail)
-                await self._speak(tail)
-        except ProviderUnavailable as exc:
-            log.error("[%s] LLM unavailable: %s", self.device_id, exc)
-            if not spoken:
-                await self._speak("My brain is not reachable right now.")
+            if voiceless and not spoken:
+                await self._speak(
+                    "The house heard you. My voice did not."
+                    if calls
+                    else "My brain is not reachable right now."
+                )
         except asyncio.CancelledError:
             log.info("[%s] reply cancelled", self.device_id)
             raise
         finally:
+            if routing is not None and not routing.done():
+                # The turn was cancelled or the model died; nothing will read
+                # the decision, and an orphan task would act on a turn the user
+                # has already interrupted.
+                routing.cancel()
             await self._send(protocol.tts_stop(self.session_id))
             # Must run even when the reply was cancelled or the provider died,
             # or a single failure leaves the board deaf until someone reboots it.
@@ -393,7 +451,11 @@ class Session:
 
         reply = " ".join(spoken).strip()
         if reply:
-            await self._memory.append(self.device_id, "assistant", reply)
+            # Anything said before the tools ran is already stored, alongside
+            # the calls themselves; only the follow-up is left to record.
+            remainder = " ".join(spoken[said_before_tools:]).strip()
+            if remainder:
+                await self._memory.append(self.device_id, "assistant", remainder)
             log.info(
                 "[%s] first audio %s, done %.2fs: %s",
                 self.device_id,
@@ -411,6 +473,164 @@ class Session:
                 if self._first_audio_at
                 else "n/a",
             )
+
+    async def _stream_reply(
+        self,
+        messages: list[dict[str, Any]],
+        tools: list[dict[str, Any]] | None,
+        spoken: list[str],
+    ) -> tuple[list[ToolCall], float | None]:
+        """One pass through the model: speak the text, collect the tool calls.
+
+        Text is spoken as it streams, exactly as before tools existed, so a
+        plain conversational turn pays nothing for this machinery. Tool calls
+        only arrive once the stream ends -- they cannot be acted on earlier
+        without risking half a command.
+        """
+        calls: list[ToolCall] = []
+        emotion_sent = False
+        muted = False
+        buffer = ""
+        first_token_at: float | None = None
+
+        async for delta in self._llm.complete(messages, tools):
+            if isinstance(delta, ToolCall):
+                calls.append(delta)
+                continue
+            if muted:
+                continue
+            if first_token_at is None:
+                first_token_at = time.monotonic()
+            buffer += delta
+            buffer, markup = _speakable(buffer)
+            if markup:
+                # Everything after this is syntax, not speech. Drain the rest
+                # of the stream so the connection closes cleanly, but say none
+                # of it.
+                log.debug(
+                    "[%s] dropped hallucinated tool markup from the reply",
+                    self.device_id,
+                )
+                muted = True
+            if not emotion_sent and "]" in buffer:
+                mood, buffer = split_emotion(buffer)
+                await self._send(protocol.emotion(self.session_id, mood))
+                emotion_sent = True
+            if not emotion_sent:
+                # Hold everything back until the tag resolves, otherwise the
+                # tag itself gets spoken.
+                continue
+
+            # Until something has been said, break at the first clause
+            # boundary rather than waiting for a full stop. A long opening
+            # sentence otherwise holds the whole reply back.
+            if not spoken:
+                head, buffer = _first_chunk(buffer)
+                if head:
+                    spoken.append(head)
+                    await self._speak(head)
+                    continue
+
+            sentences, buffer = _drain_sentences(buffer)
+            for sentence in sentences:
+                spoken.append(sentence)
+                await self._speak(sentence)
+
+        if not emotion_sent:
+            mood, buffer = split_emotion(buffer)
+            await self._send(protocol.emotion(self.session_id, mood))
+
+        tail = buffer.strip()
+        if tail:
+            spoken.append(tail)
+            await self._speak(tail)
+        return calls, first_token_at
+
+    async def _act_on(
+        self,
+        calls: list[ToolCall],
+        messages: list[dict[str, Any]],
+        spoken: list[str],
+        said_before_tools: int,
+        mute: bool = False,
+    ) -> None:
+        """Run the model's tool calls, and answer again only when needed.
+
+        A write that succeeded does not earn a second round trip: the model
+        narrates the action in the same reply that requests it -- "Odpalam
+        kino." arrives with the call attached -- so the user has already heard
+        the answer by the time the lamp clicks.
+
+        A reading is different. "How warm is the office" cannot be answered
+        before the sensor is read, so that one pays for a second pass. So does
+        any failure: TARS saying "done" over a command that did not land is the
+        single worst outcome here, and worth 0.3 s to avoid.
+        """
+        results = []
+        for call in calls:
+            if self._home is None:
+                outcome = "FAILED: house control is not configured"
+            else:
+                outcome = await self._home.dispatch(call.name, call.arguments)
+            log.info(
+                "[%s] tool %s(%s) -> %s",
+                self.device_id,
+                call.name,
+                json.dumps(call.arguments, ensure_ascii=False),
+                outcome,
+            )
+            results.append(
+                {"role": "tool", "tool_call_id": call.id, "content": outcome}
+            )
+
+        # A refusal needs a second pass as much as a failure does: the model
+        # asked for something outside the allowlist and has to be told, or it
+        # reports success for a command that was never run.
+        # Record the turn the way it actually happened: the call beside the
+        # sentence, not the sentence alone. Storing only the words taught the
+        # model that speaking is acting, and tool use collapsed to 0/9.
+        wire_calls = [
+            {
+                "id": call.id,
+                "type": "function",
+                "function": {
+                    "name": call.name,
+                    "arguments": json.dumps(call.arguments, ensure_ascii=False),
+                },
+            }
+            for call in calls
+        ]
+        await self._memory.append(
+            self.device_id,
+            "assistant",
+            " ".join(spoken[:said_before_tools]).strip(),
+            tool_calls=wire_calls,
+        )
+        for call, result in zip(calls, results):
+            await self._memory.append(
+                self.device_id, "tool", result["content"], tool_call_id=call.id
+            )
+
+        failed = any(
+            r["content"].startswith(("FAILED", "REFUSED")) for r in results
+        )
+        read = any(call.name in READ_TOOLS for call in calls)
+        # With the persona unreachable there is nothing to ask a second time;
+        # the devices still moved, and the turn is recorded for the next one.
+        if mute or not (failed or read or not spoken):
+            return
+
+        follow_up = messages + [
+            {
+                "role": "assistant",
+                "content": " ".join(spoken[:said_before_tools]) or None,
+                "tool_calls": wire_calls,
+            },
+            *results,
+        ]
+        # No tools on the second pass. The model has its answer; offering the
+        # tools again invites it to switch the lamp a second time.
+        await self._stream_reply(follow_up, None, spoken)
 
     async def take_snapshot(self, upload_url: str, quality: int = 80) -> None:
         """Ask the board to JPEG its screen and POST it to us."""

@@ -14,7 +14,13 @@ from typing import Any
 
 import aiohttp
 
-from .base import LLMProvider, Message, ProviderUnavailable
+from .base import (
+    LLMProvider,
+    Message,
+    ProviderUnavailable,
+    ToolCall,
+    parse_tool_calls,
+)
 
 log = logging.getLogger(__name__)
 
@@ -59,7 +65,9 @@ class OpenAICompatibleLLM(LLMProvider):
             )
         return self._session
 
-    async def complete(self, messages: list[Message]) -> AsyncIterator[str]:
+    async def complete(
+        self, messages: list[Message], tools: list[dict[str, Any]] | None = None
+    ) -> AsyncIterator[str | ToolCall]:
         body = {
             "model": self._model,
             "messages": messages,
@@ -68,6 +76,9 @@ class OpenAICompatibleLLM(LLMProvider):
             "stream": True,
             **self._extra_params,
         }
+        if tools:
+            body["tools"] = tools
+            body["tool_choice"] = "auto"
         # Free tiers return 429/503 under load. Retrying is only safe before the
         # first token, since after that the caller has already spoken part of
         # the reply and a second attempt would repeat it.
@@ -83,8 +94,12 @@ class OpenAICompatibleLLM(LLMProvider):
                 log.warning("LLM overloaded (%s); retrying in %.1fs", exc, delay)
                 await asyncio.sleep(delay)
 
-    async def _attempt(self, body: dict[str, Any]) -> AsyncIterator[str]:
+    async def _attempt(self, body: dict[str, Any]) -> AsyncIterator[str | ToolCall]:
         started = False
+        # Tool calls stream in fragments keyed by index: the name arrives once,
+        # the arguments JSON a few characters at a time. Accumulate and emit
+        # them after the text, when they are whole.
+        fragments: dict[int, dict[str, Any]] = {}
         try:
             session = await self._http()
             async with session.post(self._url, json=body) as response:
@@ -102,7 +117,7 @@ class OpenAICompatibleLLM(LLMProvider):
                         continue
                     data = line[5:].strip()
                     if data == "[DONE]":
-                        return
+                        break
                     try:
                         chunk = json.loads(data)
                     except json.JSONDecodeError:
@@ -111,14 +126,30 @@ class OpenAICompatibleLLM(LLMProvider):
                     choices = chunk.get("choices") or []
                     if not choices:
                         continue
-                    delta = (choices[0].get("delta") or {}).get("content")
-                    if delta:
+                    delta = choices[0].get("delta") or {}
+                    content = delta.get("content")
+                    if content:
                         started = True
-                        yield delta
+                        yield content
+                    for call in delta.get("tool_calls") or []:
+                        started = True
+                        slot = fragments.setdefault(
+                            int(call.get("index", 0)), {"arguments": ""}
+                        )
+                        if call.get("id"):
+                            slot["id"] = call["id"]
+                        function = call.get("function") or {}
+                        if function.get("name"):
+                            slot["name"] = function["name"]
+                        if function.get("arguments"):
+                            slot["arguments"] += function["arguments"]
         except aiohttp.ClientError as exc:
             if started:
                 raise ProviderUnavailable(f"LLM stream broke: {exc}") from exc
             raise _Overloaded(f"transport failure: {exc}") from exc
+
+        for call in parse_tool_calls(fragments):
+            yield call
 
     async def aclose(self) -> None:
         if self._session and not self._session.closed:

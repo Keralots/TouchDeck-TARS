@@ -39,10 +39,24 @@ would say, never markdown, lists, headings, code, or URLs.
 {honesty}
 
 {language}
+{house}
+When you speak, your spoken words begin with exactly one emotion tag in square \
+brackets, chosen from: {emotions}. The tag drives your face and is stripped \
+before speech. Example: [confident] Docking in thirty seconds. A tool call is \
+not speech and carries no tag; if you call a tool without speaking, no tag is \
+needed.
+"""
 
-Begin every reply with exactly one emotion tag in square brackets, chosen from: \
-{emotions}. The tag drives your face and is stripped before speech. Example: \
-[confident] Docking in thirty seconds.
+_HOUSE = """
+You control part of a real house. These are yours, and nothing else is:
+{devices}
+
+- Act when the request implies it. "Time for a film" means cinema mode; you do not ask which device that is.
+- Saying it is doing it. When the user asks you to change or check one of these, state what you are doing in one short clause -- the action is carried out for you while you speak, and you need do nothing else.
+- Never claim you lack access to something on that list. You have it.
+- Anything else in the house is genuinely outside your reach, and you say so plainly rather than pretending otherwise.
+- Never invent a reading. If you are told a measurement, use it; if you are not, say you are checking.
+- Cinema mode takes about twenty seconds and the blinds a few seconds to travel. Do not claim either has finished.
 """
 
 
@@ -110,6 +124,13 @@ class Persona:
     honesty: int = 90
     # "auto" follows whatever the speaker used; "en" or "pl" pin it.
     language: str = "en"
+    # One line per device the router can reach, or empty for a TARS with no
+    # house. He is told what he controls in prose rather than shown a tool
+    # schema: the schema is the router's business and costs ~870 tokens a turn,
+    # but without *some* list he answers "I have no access to that lamp" while
+    # the router is switching it on -- measured, and exactly as confusing as it
+    # sounds.
+    house_devices: str = ""
 
     def system_prompt(self) -> str:
         return _BASE.format(
@@ -117,6 +138,11 @@ class Persona:
             humour=_humour_clause(self.humor),
             honesty=_honesty_clause(self.honesty),
             language=_language_clause(self.language),
+            house=(
+                _HOUSE.format(devices=self.house_devices)
+                if self.house_devices
+                else ""
+            ),
             emotions=", ".join(sorted(EMOTIONS)),
         )
 

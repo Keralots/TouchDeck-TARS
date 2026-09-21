@@ -7,10 +7,14 @@ a local faster-whisper server -- drops in without new code.
 
 from __future__ import annotations
 
+import json
+import logging
 from abc import ABC, abstractmethod
 from collections.abc import AsyncIterator
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Any
+
+log = logging.getLogger(__name__)
 
 Message = dict[str, Any]
 
@@ -65,6 +69,48 @@ class Transcript:
         return bool(self.text.strip())
 
 
+@dataclass(frozen=True)
+class ToolCall:
+    """One function the model decided to call.
+
+    Streamed tool calls arrive as fragments -- the name in one chunk, the
+    arguments JSON a character at a time across many more -- so a call is only
+    emitted once its stream has finished and the JSON parses. A model that
+    truncates mid-argument produces nothing rather than a half-command, which
+    for something wired to the lights is the right way to fail.
+    """
+
+    id: str
+    name: str
+    arguments: dict[str, Any] = field(default_factory=dict)
+
+
+def parse_tool_calls(fragments: dict[int, dict[str, Any]]) -> list[ToolCall]:
+    """Turn accumulated streaming fragments into complete tool calls."""
+    calls: list[ToolCall] = []
+    for index in sorted(fragments):
+        fragment = fragments[index]
+        name = fragment.get("name")
+        if not name:
+            continue
+        raw = fragment.get("arguments") or "{}"
+        try:
+            arguments = json.loads(raw) if raw.strip() else {}
+        except json.JSONDecodeError:
+            log.warning("discarding tool call %s with unparsable arguments %r",
+                        name, raw[:160])
+            continue
+        if not isinstance(arguments, dict):
+            log.warning("discarding tool call %s: arguments were not an object",
+                        name)
+            continue
+        calls.append(
+            ToolCall(id=fragment.get("id") or f"call_{index}", name=name,
+                     arguments=arguments)
+        )
+    return calls
+
+
 class ProviderUnavailable(Exception):
     """The backing service failed. Sessions degrade rather than die."""
 
@@ -80,8 +126,15 @@ class ASRProvider(ABC):
 
 class LLMProvider(ABC):
     @abstractmethod
-    def complete(self, messages: list[Message]) -> AsyncIterator[str]:
-        """Yield reply text deltas as they arrive."""
+    def complete(
+        self, messages: list[Message], tools: list[dict[str, Any]] | None = None
+    ) -> AsyncIterator[str | ToolCall]:
+        """Yield reply text deltas as they arrive, then any tool calls.
+
+        Text comes first and is yielded as ``str`` so it can be spoken while
+        the rest is still being generated. Tool calls arrive last, as
+        :class:`ToolCall`, because they are only complete at end of stream.
+        """
 
     async def aclose(self) -> None:
         return None

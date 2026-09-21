@@ -24,7 +24,13 @@ from tars.config import (
 )
 from tars.memory import Memory
 from tars.persona import Persona
-from tars.providers.base import ASRProvider, LLMProvider, Transcript, TTSProvider
+from tars.providers.base import (
+    ASRProvider,
+    LLMProvider,
+    ToolCall,
+    Transcript,
+    TTSProvider,
+)
 from tars.session import Session
 
 FRAME_BYTES = 16000 * 60 // 1000 * 2
@@ -74,13 +80,21 @@ class FakeASR(ASRProvider):
 
 
 class FakeLLM(LLMProvider):
-    def __init__(self, chunks: list[str]) -> None:
-        self.chunks = chunks
-        self.messages: list[dict] = []
+    """Replays canned chunks. A chunk may be a ToolCall to exercise tool use."""
 
-    async def complete(self, messages: list[dict]) -> AsyncIterator[str]:
+    def __init__(self, chunks: list, *, then: list | None = None) -> None:
+        # `then` is what the second pass returns, after the tools have run.
+        self.rounds = [chunks] + ([then] if then is not None else [])
+        self.messages: list[dict] = []
+        self.calls: list[list[dict] | None] = []
+
+    async def complete(
+        self, messages: list[dict], tools: list[dict] | None = None
+    ) -> AsyncIterator:
         self.messages = messages
-        for chunk in self.chunks:
+        self.calls.append(tools)
+        chunks = self.rounds.pop(0) if self.rounds else []
+        for chunk in chunks:
             yield chunk
 
 
@@ -330,3 +344,175 @@ async def test_reply_is_spoken_in_the_language_it_was_asked_in(wired):
 
     assert tts.languages, "nothing was spoken"
     assert set(tts.languages) == {"pl"}
+
+
+# ------------------------------------------------------- house control wiring
+
+
+class SpyHome:
+    """Stands in for HomeAssistant: records dispatches, returns canned lines."""
+
+    def __init__(self, outcome: str = "OK: desk_lamp is now on") -> None:
+        self.outcome = outcome
+        self.dispatched: list[tuple[str, dict]] = []
+        self.switches = {"desk_lamp": object()}
+        self.covers: dict = {}
+        self.climate = {"office": object()}
+
+    def tool_schemas(self) -> list[dict]:
+        return [{"type": "function", "function": {"name": "set_switch"}}]
+
+    async def dispatch(self, name: str, arguments: dict) -> str:
+        self.dispatched.append((name, arguments))
+        return self.outcome
+
+
+def wire_home(wired, llm: FakeLLM, home: SpyHome) -> Session:
+    session, socket, asr, _, tts, memory = wired
+    session._llm = llm
+    session._home = home
+    return session
+
+
+@pytest.mark.asyncio
+async def test_a_successful_command_runs_the_tool_without_a_second_call(
+    wired, monkeypatch
+):
+    """The model narrates the action in the same reply that requests it, so a
+    write that worked costs nothing extra -- latency stays where it was."""
+    session, *_ = wired
+    call = ToolCall(id="c1", name="set_switch",
+                    arguments={"device": "desk_lamp", "state": "on"})
+    llm = FakeLLM(["[confident] Zapalam lampke.", call])
+    home = SpyHome()
+    wire_home(wired, llm, home)
+
+    await speak_one_turn(session)
+
+    assert home.dispatched == [
+        ("set_switch", {"device": "desk_lamp", "state": "on"})
+    ]
+    # One pass only: the second round would have popped a second element.
+    assert len(llm.calls) == 1
+    # And the tools were actually offered on that pass.
+    assert llm.calls[0] is not None
+
+
+@pytest.mark.asyncio
+async def test_a_reading_earns_a_second_pass_that_carries_the_value(wired):
+    session, socket, _, _, tts, _ = wired
+    call = ToolCall(id="c2", name="get_climate", arguments={"place": "office"})
+    llm = FakeLLM([call], then=["[neutral] Dwadziescia piec stopni."])
+    home = SpyHome(outcome="OK: the office -- temperature 25.9C, humidity 52.3%")
+    wire_home(wired, llm, home)
+
+    await speak_one_turn(session)
+
+    assert len(llm.calls) == 2
+    # The tool result must reach the model, or the number is invented.
+    assert any(
+        m.get("role") == "tool" and "25.9C" in m.get("content", "")
+        for m in llm.messages
+    )
+    # Second pass must not re-offer the tools, or it reads the sensor twice.
+    assert llm.calls[1] is None
+    assert any("Dwadziescia piec" in line for line in tts.spoken)
+
+
+@pytest.mark.asyncio
+async def test_a_failed_command_is_not_reported_as_done(wired):
+    """TARS confidently confirming a command that went nowhere is the worst
+    outcome available here, so a failure always buys a second pass."""
+    session, *_ = wired
+    call = ToolCall(id="c3", name="set_switch",
+                    arguments={"device": "desk_lamp", "state": "on"})
+    llm = FakeLLM(["[confident] Zapalam.", call],
+                  then=["[concerned] Lampka nie odpowiada."])
+    home = SpyHome(outcome="FAILED: the house did not respond (timed out)")
+    wire_home(wired, llm, home)
+
+    await speak_one_turn(session)
+
+    assert len(llm.calls) == 2
+    assert any(
+        m.get("role") == "tool" and m.get("content", "").startswith("FAILED")
+        for m in llm.messages
+    )
+
+
+@pytest.mark.asyncio
+async def test_no_house_means_no_tools_are_offered(wired):
+    session, *_ = wired
+    llm = FakeLLM(["[neutral] Nothing to do."])
+    session._llm = llm
+    session._home = None
+
+    await speak_one_turn(session)
+
+    assert llm.calls == [None]
+
+
+class SpyRouter:
+    """Stands in for ToolRouter: records what it was asked, returns canned calls."""
+
+    def __init__(self, calls=None) -> None:
+        self.calls = calls or []
+        self.asked: list[str] = []
+
+    async def route(self, text: str):
+        self.asked.append(text)
+        return list(self.calls)
+
+
+@pytest.mark.asyncio
+async def test_the_router_decides_and_the_persona_is_not_offered_tools(wired):
+    """The split is the whole point: the persona measured 2/9 at choosing tools
+    once a conversation had history, and the schema costs ~870 tokens a turn."""
+    session, *_ = wired
+    llm = FakeLLM(["[confident] Zapalam lampke."])
+    home = SpyHome()
+    call = ToolCall(id="r1", name="set_switch",
+                    arguments={"device": "desk_lamp", "state": "on"})
+    router = SpyRouter([call])
+    wire_home(wired, llm, home)
+    session._router = router
+
+    await speak_one_turn(session)
+
+    assert router.asked == ["How much humour do you have left?"]
+    assert home.dispatched == [("set_switch", {"device": "desk_lamp", "state": "on"})]
+    # The persona must not have been handed a tool schema.
+    assert llm.calls[0] is None
+
+
+@pytest.mark.asyncio
+async def test_router_abstention_leaves_the_house_alone(wired):
+    session, *_ = wired
+    llm = FakeLLM(["[neutral] Siedemdziesiat piec procent."])
+    home = SpyHome()
+    wire_home(wired, llm, home)
+    session._router = SpyRouter([])  # no_action
+
+    await speak_one_turn(session)
+
+    assert home.dispatched == []
+    assert len(llm.calls) == 1
+
+
+@pytest.mark.asyncio
+async def test_a_dead_router_still_leaves_tars_talking(wired):
+    """Losing a lamp is acceptable. Losing the reply is not."""
+    session, socket, _, _, tts, _ = wired
+    llm = FakeLLM(["[neutral] Bywalo gorzej."])
+    home = SpyHome()
+    wire_home(wired, llm, home)
+
+    class DeadRouter:
+        async def route(self, text):
+            return []  # ToolRouter swallows its own failures
+
+    session._router = DeadRouter()
+    await speak_one_turn(session)
+
+    assert any("Bywalo gorzej" in line for line in tts.spoken)
+    assert home.dispatched == []

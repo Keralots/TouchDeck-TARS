@@ -755,19 +755,49 @@ _HALLUCINATIONS = {
 }
 
 
+def _loops(text: str) -> bool:
+    """Spot a transcript that has fallen into a repeating phrase.
+
+    Whisper does not return an empty string for silence, and the microphone is
+    reopened after every reply, so it gets handed silence constantly. Besides
+    the stock phrases it also stutters:
+
+        "I am going to go ahead and get a little bit of a little bit of a
+         little bit of a little bit."
+
+    That is not in any phrase list and never will be -- it is generated. The
+    shape is what gives it away: a run of words repeated back to back. Real
+    speech does that with single words ("no, no, no") but almost never with a
+    phrase of two or more, three times over.
+    """
+    words = [w for w in re.split(r"\W+", text.lower()) if w]
+    for size in range(2, 7):
+        for start in range(len(words) - size * 3 + 1):
+            phrase = words[start : start + size]
+            if all(
+                words[start + n * size : start + (n + 1) * size] == phrase
+                for n in (1, 2)
+            ):
+                return True
+    return False
+
+
 def is_speech(text: str) -> bool:
     """Decide whether a transcript is worth answering.
 
     Whisper fills silence with punctuation and stock phrases from its training
     data. Requiring at least one letter or digit kills the punctuation case;
-    the phrase list covers the handful it reaches for most often.
+    the phrase list covers the handful it reaches for most often, and the loop
+    check covers the ones it invents.
     """
     cleaned = text.strip()
     if not cleaned:
         return False
     if not any(char.isalnum() for char in cleaned):
         return False
-    return cleaned.lower() not in _HALLUCINATIONS
+    if cleaned.lower() in _HALLUCINATIONS:
+        return False
+    return not _loops(cleaned)
 
 
 def _first_chunk(buffer: str) -> tuple[str, str]:

@@ -133,3 +133,46 @@ def test_ordinary_angle_brackets_are_not_markup():
     # TARS is allowed to say "less than" without being silenced.
     text = "Temperatura spadla ponizej 20 stopni."
     assert _speakable(text) == (text, False)
+
+
+# ----------------------------------------------------- hallucinated stutters
+
+
+from tars.session import is_speech  # noqa: E402
+
+
+def test_the_stutter_from_the_board_is_rejected():
+    """Transcribed from silence on real hardware, then answered as if the user
+    had said it. Not in any phrase list -- Whisper generated it."""
+    assert not is_speech(
+        "I'm going to go ahead and get a little bit of a little bit of "
+        "a little bit of a little bit."
+    )
+
+
+def test_other_shapes_of_the_same_stutter():
+    for text in (
+        "thank you thank you thank you thank you",
+        "Zapal lampke. Zapal lampke. Zapal lampke.",
+        "and then and then and then and then we go",
+    ):
+        assert not is_speech(text), text
+
+
+def test_real_speech_survives():
+    for text in (
+        "Turn on the ceiling light.",
+        "Zapal lampke na biurku i podnies rolety.",
+        "No, no, no -- the other one.",
+        "How much humour do you have left?",
+        "It is still on. Can you turn it off again?",
+        "Ile masz ustawiony poziom humoru, bo chyba za duzo.",
+    ):
+        assert is_speech(text), text
+
+
+def test_the_old_guards_still_hold():
+    assert not is_speech("")
+    assert not is_speech("   ")
+    assert not is_speech("...")
+    assert not is_speech("Thank you.")

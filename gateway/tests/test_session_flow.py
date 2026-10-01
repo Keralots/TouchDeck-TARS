@@ -42,9 +42,13 @@ class FakeSocket:
 
     def __init__(self) -> None:
         self.sent: list[str | bytes] = []
+        self.closed = False
 
     async def send(self, payload: str | bytes) -> None:
         self.sent.append(payload)
+
+    async def close(self) -> None:
+        self.closed = True
 
     def texts(self) -> list[dict]:
         return [json.loads(p) for p in self.sent if isinstance(p, str)]
@@ -625,3 +629,26 @@ async def test_an_audition_speaks_with_the_trial_voice_and_leaves_no_trace(
             break
         await asyncio.sleep(0.05)
     assert session._listening is True
+
+
+@pytest.mark.asyncio
+async def test_that_s_all_tars_says_goodbye_and_hangs_up(wired, monkeypatch):
+    """Closing the socket is what puts the board back to wake-word-only
+    listening. The goodbye costs no tokens and is not remembered."""
+    session, socket, asr, llm, tts, memory = wired
+    monkeypatch.setattr(session_module, "_PLAYBACK_DRAIN_S", 0.0)
+    asr.text = "That's all, TARS."
+
+    await speak_one_turn(session)
+
+    assert tts.spoken == ["Standing by."]
+    assert llm.calls == []
+    assert await memory.recent("aa:bb:cc:dd:ee:ff", 10) == []
+    assert socket.closed is True
+
+
+@pytest.mark.asyncio
+async def test_an_ordinary_turn_leaves_the_line_open(wired):
+    session, socket, *_ = wired
+    await speak_one_turn(session)
+    assert socket.closed is False

@@ -1,5 +1,5 @@
 from tars.audio import VoiceEffects, iter_frames
-from tars.session import _drain_sentences, _first_chunk, is_speech
+from tars.session import _drain_sentences, _first_chunk, is_dismissal, is_speech
 
 
 def test_incomplete_sentence_is_held_back():
@@ -176,3 +176,29 @@ def test_the_old_guards_still_hold():
     assert not is_speech("   ")
     assert not is_speech("...")
     assert not is_speech("Thank you.")
+
+
+def test_that_s_all_tars_ends_the_conversation_however_whisper_spells_it():
+    for said in (
+        "That's all, TARS.",
+        "That’s all, Tars!",
+        "that's all tars",
+        "Thats all, tarts.",
+        "That is all, TARS.",
+        "That's all for now, TARS.",
+        "That's all.",
+        "To wszystko, TARS.",
+    ):
+        assert is_dismissal(said) is True, said
+
+
+def test_a_sentence_that_merely_contains_it_is_not_a_goodbye():
+    # Ending the chat on these would cut someone off mid-thought.
+    for said in (
+        "That's all I wanted to ask.",
+        "Is that all, TARS?",
+        "That's all very well, TARS, but turn the light off.",
+        "Not that's all.",
+        "To wszystko wiem.",
+    ):
+        assert is_dismissal(said) is False, said

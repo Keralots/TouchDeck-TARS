@@ -378,6 +378,9 @@ class Session:
             text,
         )
         await self._send(protocol.stt(self.session_id, text))
+        if is_dismissal(text):
+            await self._dismiss()
+            return
         await self._memory.append(self.device_id, "user", text)
 
         messages = [{"role": "system", "content": self._persona.system_prompt()}]
@@ -688,6 +691,26 @@ class Session:
         finally:
             await self._send(protocol.tts_stop(self.session_id))
 
+    async def _dismiss(self) -> None:
+        """End the conversation on "that's all, TARS".
+
+        The board treats a closed socket as the end of a chat: it goes back to
+        idle and listens for the wake word alone, exactly as after a click on
+        PWR. Nothing reaches the LLM or memory -- a goodbye is not worth a slice
+        of the daily token budget, nor worth remembering.
+        """
+        log.info("[%s] dismissed; closing the audio channel", self.device_id)
+        await self._send(protocol.tts_start(self.session_id))
+        try:
+            await self._speak(_DISMISSAL_REPLY)
+        finally:
+            await self._send(protocol.tts_stop(self.session_id))
+        # Closing at once would cut "Standing by." off in the board's buffer.
+        delay = self._speech_ends_at + _PLAYBACK_DRAIN_S - time.monotonic()
+        if delay > 0:
+            await asyncio.sleep(delay)
+        await self.websocket.close()
+
     async def audition(
         self, text: str, tts: TTSProvider | None, effects: VoiceEffects | None
     ) -> None:
@@ -823,6 +846,24 @@ def is_speech(text: str) -> bool:
     if cleaned.lower() in _HALLUCINATIONS:
         return False
     return not _loops(cleaned)
+
+
+# The whole utterance has to be the dismissal. "That's all I wanted to ask" is
+# a sentence, not a goodbye, and ending the chat on it would cut someone off.
+# Whisper spells the name every way it can hear it; Polish is accepted because
+# questions still arrive in Polish even though answers are pinned to English.
+_DISMISSAL = re.compile(
+    r"(?:(?:that'?s|that is) all(?: for (?:now|today))?|to wszystko)"
+    r"(?: (?:tars|tarz|tarts|stars))?"
+)
+_DISMISSAL_REPLY = "Standing by."
+
+
+def is_dismissal(text: str) -> bool:
+    """Is this "that's all, TARS" -- the spoken way to end a conversation?"""
+    cleaned = text.lower().replace("’", "'")
+    cleaned = " ".join(re.sub(r"[^\w' ]+", " ", cleaned).split())
+    return _DISMISSAL.fullmatch(cleaned) is not None
 
 
 def _first_chunk(buffer: str) -> tuple[str, str]:

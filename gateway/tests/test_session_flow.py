@@ -13,6 +13,7 @@ from collections.abc import AsyncIterator
 import pytest
 
 from tars import session as session_module
+from tars.audio import VoiceEffects
 from tars.config import (
     AudioConfig,
     Config,
@@ -586,3 +587,41 @@ async def test_auto_still_follows_the_speaker(wired):
 
     await speak_one_turn(session)
     assert set(tts.languages) == {"pl"}
+
+
+@pytest.mark.asyncio
+async def test_an_audition_speaks_with_the_trial_voice_and_leaves_no_trace(
+    wired, monkeypatch
+):
+    """Voice tuning plays samples through the board. A sample is not a turn:
+    it must not reach memory, and must not leave the board deaf afterwards."""
+    session, socket, _, _, shipping, memory = wired
+    chains: list[str | None] = []
+
+    async def spy_transcode(data: bytes, *, sample_rate: int, filter_chain=None) -> bytes:
+        chains.append(filter_chain)
+        return b"\x00" * (FRAME_BYTES * 2)
+
+    monkeypatch.setattr(session_module, "transcode", spy_transcode)
+    await session._on_text(json.dumps({"type": "hello", "version": 1}))
+    await session._on_text(
+        json.dumps({"type": "listen", "state": "start", "mode": "realtime"})
+    )
+    trial = FakeTTS()
+
+    await session.audition(
+        "Ninety percent honesty.", trial, VoiceEffects(exciter=4.0, rasp=0.3)
+    )
+
+    assert trial.spoken == ["Ninety percent honesty."]
+    assert shipping.spoken == []
+    assert "aexciter" in chains[0] and "acrusher" in chains[0]
+    assert socket.audio_frames()
+    assert await memory.recent("aa:bb:cc:dd:ee:ff", 10) == []
+
+    session._speech_ends_at = 0.0
+    for _ in range(40):
+        if session._listening:
+            break
+        await asyncio.sleep(0.05)
+    assert session._listening is True

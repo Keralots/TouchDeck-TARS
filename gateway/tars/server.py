@@ -12,6 +12,7 @@ import asyncio
 import json
 import logging
 import time
+from dataclasses import asdict
 from datetime import datetime, timedelta
 from http import HTTPStatus
 from pathlib import Path
@@ -20,12 +21,14 @@ from typing import Any
 from aiohttp import web
 from websockets.asyncio.server import ServerConnection, serve
 
+from .audio import VoiceEffects
 from .config import Config
 from .homeassistant import build as build_home
 from .memory import Memory
 from .router import build as build_router
 from .persona import Persona
-from .providers import build_asr, build_llm, build_tts
+from .providers import TTSProvider, build_asr, build_llm, build_tts
+from .providers.tts_piper import PiperTTS
 from .session import Session
 
 log = logging.getLogger(__name__)
@@ -53,6 +56,7 @@ class Gateway:
         self.router = build_router(config.router, self.home)
         self._sessions: dict[str, Session] = {}
         self._last_snapshot: Path | None = None
+        self._audition_tts: dict[tuple[str, float | None], TTSProvider] = {}
 
     # --------------------------------------------------------------- websocket
 
@@ -199,6 +203,70 @@ class Gateway:
             return web.json_response({"error": "device reported success but sent nothing"}, status=502)
         return web.json_response({"saved": str(self._last_snapshot)})
 
+    async def _handle_say(self, request: web.Request) -> web.Response:
+        """Play a line through the board with trial voice settings.
+
+        Body: {"text": ..., "voice": ..., "length_scale": ..., "effects": {...}}.
+        Everything but the text is optional and falls back to what ships, so a
+        request can change exactly one variable. Nothing is persisted: the
+        config file stays the source of truth until a setting is chosen.
+        """
+        if not self._sessions:
+            return web.json_response({"error": "no device connected"}, status=409)
+        device_id = request.query.get("device") or next(iter(self._sessions))
+        session = self._sessions.get(device_id)
+        if session is None:
+            return web.json_response({"error": f"no session for {device_id}"}, status=404)
+
+        try:
+            body = await request.json()
+            text = str(body["text"])
+            effects = VoiceEffects(
+                **{**(self.config.tts.get("effects") or {}), **body.get("effects", {})}
+            )
+        except (ValueError, KeyError, TypeError) as exc:
+            return web.json_response({"error": f"bad request: {exc}"}, status=400)
+
+        voice = body.get("voice")
+        length_scale = body.get("length_scale")
+        tts = None
+        if voice is not None or length_scale is not None:
+            if self.config.tts.provider != "piper":
+                return web.json_response(
+                    {"error": "voice overrides need the piper provider"}, status=400
+                )
+            voice = voice or self.config.tts.get("voice", "en_US-ryan-medium")
+            if length_scale is None:
+                length_scale = self.config.tts.get("length_scale")
+            # Cached so trying ten effect settings loads the voice once.
+            key = (voice, length_scale)
+            tts = self._audition_tts.get(key)
+            if tts is None:
+                tts = self._audition_tts[key] = PiperTTS(
+                    voice=voice,
+                    voice_dir=self.config.tts.get("voice_dir"),
+                    length_scale=length_scale,
+                )
+
+        started = time.monotonic()
+        try:
+            await session.audition(text, tts, effects)
+        except Exception as exc:
+            return web.json_response({"error": str(exc)}, status=502)
+        log.info(
+            "audition on %s: voice=%s length_scale=%s effects=%s",
+            device_id, voice or "(shipping)", length_scale, effects,
+        )
+        return web.json_response(
+            {
+                "device": device_id,
+                "voice": voice or "(shipping)",
+                "length_scale": length_scale,
+                "effects": asdict(effects),
+                "seconds": round(time.monotonic() - started, 2),
+            }
+        )
+
     async def _handle_health(self, _: web.Request) -> web.Response:
         return web.json_response(
             {
@@ -225,6 +293,7 @@ class Gateway:
             app.router.add_get(path, self._handle_ota)
         app.router.add_post("/snapshot", self._handle_snapshot_upload)
         app.router.add_post("/debug/snapshot", self._handle_snapshot_trigger)
+        app.router.add_post("/debug/say", self._handle_say)
         app.router.add_get("/health", self._handle_health)
 
         runner = web.AppRunner(app)

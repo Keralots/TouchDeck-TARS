@@ -688,13 +688,38 @@ class Session:
         finally:
             await self._send(protocol.tts_stop(self.session_id))
 
-    async def _speak(self, sentence: str) -> None:
+    async def audition(
+        self, text: str, tts: TTSProvider | None, effects: VoiceEffects | None
+    ) -> None:
+        """Speak a test line through the board, outside any conversation.
+
+        Voice tuning has to be judged through this speaker -- it is small and
+        colours everything -- and a headphone verdict does not survive the
+        trip. Nothing here touches the LLM or memory, and the microphone is
+        closed for the duration so TARS does not answer his own sample.
+        """
+        self._cancel_reply()
+        self._listening = False
+        await self._send(protocol.tts_start(self.session_id))
+        try:
+            await self._speak(text, tts=tts, effects=effects)
+        finally:
+            await self._send(protocol.tts_stop(self.session_id))
+            self._resume_listening()
+
+    async def _speak(
+        self,
+        sentence: str,
+        *,
+        tts: TTSProvider | None = None,
+        effects: VoiceEffects | None = None,
+    ) -> None:
         sentence = sentence.strip()
         if not sentence:
             return
         await self._send(protocol.tts_sentence(self.session_id, sentence))
         try:
-            encoded = await self._tts.synthesize(sentence, self._language)
+            encoded = await (tts or self._tts).synthesize(sentence, self._language)
         except ProviderUnavailable as exc:
             log.error("[%s] TTS unavailable: %s", self.device_id, exc)
             return
@@ -704,7 +729,7 @@ class Session:
         pcm = await transcode(
             encoded,
             sample_rate=self.config.audio.output_sample_rate,
-            filter_chain=self._effects.filter_chain(
+            filter_chain=(effects or self._effects).filter_chain(
                 self.config.audio.output_sample_rate
             ),
         )

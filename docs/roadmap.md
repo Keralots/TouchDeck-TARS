@@ -18,7 +18,9 @@ You speak -> dual mics -> Wi-Fi -> VM -> AI -> Wi-Fi -> speaker.
 - [x] Latency: 12.3s -> ~0.9s to first audio
 - [x] Home control — nine Home Assistant entities behind an allowlist, plus
       four climate sensors, decided by a separate router model
-- [ ] Voice tuning — raspier and faster, judged through the board's speaker
+- [x] Voice tuning — judged through the board's speaker with `/debug/say`;
+      grit (`exciter 4.0`, `rasp 0.30`) and a faster tempo (`length_scale
+      0.88`) both lost to the clean voice, which stays
 - [ ] Wake word (still the Chinese `wn9_nihaoxiaozhi`)
 - [ ] Strip the Chinese fonts and emoji from the assets partition
 

@@ -188,6 +188,8 @@ def test_that_s_all_tars_ends_the_conversation_however_whisper_spells_it():
         "That's all for now, TARS.",
         "That's all.",
         "To wszystko, TARS.",
+        "To wszystko. To wszystko.",
+        "That's all. That's all, TARS.",
     ):
         assert is_dismissal(said) is True, said
 

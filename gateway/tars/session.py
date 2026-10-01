@@ -852,10 +852,14 @@ def is_speech(text: str) -> bool:
 # a sentence, not a goodbye, and ending the chat on it would cut someone off.
 # Whisper spells the name every way it can hear it; Polish is accepted because
 # questions still arrive in Polish even though answers are pinned to English.
-_DISMISSAL = re.compile(
+#
+# Said twice is still a goodbye: "To wszystko. To wszystko." reached the
+# gateway on real hardware and was answered as a question.
+_DISMISSAL_ONCE = (
     r"(?:(?:that'?s|that is) all(?: for (?:now|today))?|to wszystko)"
     r"(?: (?:tars|tarz|tarts|stars))?"
 )
+_DISMISSAL = re.compile(rf"{_DISMISSAL_ONCE}(?: {_DISMISSAL_ONCE})?")
 _DISMISSAL_REPLY = "Standing by."
 
 

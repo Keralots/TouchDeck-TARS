@@ -335,6 +335,11 @@ class Gateway:
                 max_size=2**20,
                 ping_interval=20,
                 ping_timeout=20,
+                # The board never answers a close frame. At the default 10 s,
+                # "that's all, TARS" left it believing the chat was still on
+                # for ten seconds while the gateway had stopped listening --
+                # it looked hung. It notices a dropped connection at once.
+                close_timeout=1,
             ):
                 log.info("TARS is listening on %s", self._websocket_url())
                 await asyncio.Future()

@@ -135,6 +135,7 @@ class Session:
         # segment turns itself and reopen capture after speaking.
         self._mode = "auto"
         self._utterance = bytearray()
+        self._reported_seconds = 0
         self._silent_frames = 0
         self._voiced_frames = 0
         self._dropped_frames = 0
@@ -260,6 +261,7 @@ class Session:
         if state == "start":
             self._cancel_reply()
             self._utterance.clear()
+            self._reported_seconds = 0
             self._silent_frames = 0
             self._listening = True
             self._mode = str(message.get("mode") or "auto")
@@ -273,6 +275,7 @@ class Session:
             # question, so it starts a turn but is not sent to the LLM.
             self._cancel_reply()
             self._utterance.clear()
+            self._reported_seconds = 0
             log.info("[%s] wake word: %r", self.device_id, message.get("text"))
 
     async def _on_binary(self, packet: bytes) -> None:
@@ -296,6 +299,8 @@ class Session:
             return
 
         self._utterance.extend(pcm)
+        level = rms_dbfs(pcm)
+        self._report_long_utterance(level)
 
         limit = (
             self.config.audio.max_utterance_seconds
@@ -310,7 +315,7 @@ class Session:
 
         # At least 0.5 s of audio before silence is allowed to end the turn.
         captured_enough = len(self._utterance) > self.config.audio.input_sample_rate
-        if rms_dbfs(pcm) < _SILENCE_DBFS:
+        if level < _SILENCE_DBFS:
             self._silent_frames += 1
             heard_speech = self._voiced_frames >= _MIN_VOICED_FRAMES
             if (
@@ -325,6 +330,30 @@ class Session:
             self._silent_frames = 0
             self._voiced_frames += 1
 
+    def _report_long_utterance(self, level: float) -> None:
+        """Say so when a turn refuses to end.
+
+        Seen on real hardware: after a reply, half a minute passed with
+        nothing transcribed, and the INFO log could not say whether audio was
+        arriving at all. If the room never drops below _SILENCE_DBFS, silence
+        never closes the turn and it runs to the length cap -- deaf to the user
+        meanwhile. Every 10 s of open turn logs the numbers that tell which.
+        """
+        bytes_per_s = self.config.audio.input_sample_rate * 2
+        seconds = len(self._utterance) // bytes_per_s
+        if seconds and seconds % 10 == 0 and seconds != self._reported_seconds:
+            self._reported_seconds = seconds
+            log.info(
+                "[%s] turn still open after %ds: %d voiced / %d trailing silent "
+                "frames, last frame %.1f dBFS (silence is < %.0f)",
+                self.device_id,
+                seconds,
+                self._voiced_frames,
+                self._silent_frames,
+                level,
+                _SILENCE_DBFS,
+            )
+
     # ---------------------------------------------------------------- pipeline
 
     async def _finalize_utterance(self) -> None:
@@ -334,6 +363,7 @@ class Session:
         pcm = bytes(self._utterance)
         voiced = self._voiced_frames
         self._utterance.clear()
+        self._reported_seconds = 0
         self._silent_frames = 0
         self._voiced_frames = 0
         if len(pcm) < self.config.audio.input_sample_rate:  # under 0.5 s
@@ -358,7 +388,7 @@ class Session:
 
         text = transcript.text
         if not is_speech(text):
-            log.debug("[%s] discarding non-speech transcript %r", self.device_id, text)
+            log.info("[%s] discarding non-speech transcript %r", self.device_id, text)
             return
 
         # The voice follows the language TARS *answers* in, which is not always
@@ -676,6 +706,7 @@ class Session:
         if delay > 0:
             await asyncio.sleep(delay)
         self._utterance.clear()
+        self._reported_seconds = 0
         self._silent_frames = 0
         self._voiced_frames = 0
         self._dropped_frames = 0

@@ -652,3 +652,21 @@ async def test_an_ordinary_turn_leaves_the_line_open(wired):
     session, socket, *_ = wired
     await speak_one_turn(session)
     assert socket.closed is False
+
+
+@pytest.mark.asyncio
+async def test_a_turn_that_never_falls_silent_says_so(wired, caplog):
+    """A room louder than the silence threshold keeps the turn open until the
+    length cap, and the board looks deaf meanwhile. That must be visible in
+    the log without turning on DEBUG."""
+    session, *_ = wired
+    await session._on_text(json.dumps({"type": "hello", "version": 1}))
+    await session._on_text(
+        json.dumps({"type": "listen", "state": "start", "mode": "realtime"})
+    )
+    hum = b"\x40\x10" * (FRAME_BYTES // 2)  # steady, above the silence line
+    with caplog.at_level("INFO", logger="tars.session"):
+        for _ in range(int(11 * 1000 / 60)):
+            await session._on_binary(hum)
+    reports = [r for r in caplog.messages if "turn still open after 10s" in r]
+    assert len(reports) == 1

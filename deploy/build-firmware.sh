@@ -20,7 +20,10 @@ OUT_DIR="${OUT_DIR:-$HOME/TARS/firmware/build}"
 # without Espressif training a model. Less robust than a trained WakeNet, so
 # keep a WakeNet image to fall back on.
 WAKE_WORD="${WAKE_WORD:-hey tars}"
-WAKE_THRESHOLD="${WAKE_THRESHOLD:-20}"  # MultiNet only; lower is more sensitive
+# MultiNet only, in percent; lower is more sensitive. Upstream's 20 missed
+# about half the time: every "hey tars" it did catch scored 0.21-0.29, so the
+# misses were sitting just under the line.
+WAKE_THRESHOLD="${WAKE_THRESHOLD:-12}"
 
 [[ -d "$IDF_PATH" ]] || { echo "No ESP-IDF at $IDF_PATH; run setup-idf.sh" >&2; exit 1; }
 [[ -d "$XIAOZHI_DIR" ]] || { echo "No sources at $XIAOZHI_DIR" >&2; exit 1; }

@@ -93,6 +93,50 @@ own defaults so an upstream `git pull` does not collide with them:
 The build script verifies each of these survived `set-target` and aborts if one
 did not, rather than quietly producing a Chinese image twenty minutes later.
 
+### Wake word: "hey tars"
+
+`WAKE_WORD` picks it at build time. A WakeNet model name
+(`WAKE_WORD=wn9_computer_tts ./deploy/build-firmware.sh`) uses one of
+Espressif's trained detectors; anything else is a phrase for MultiNet7
+(`mn7_en`), the English command recogniser, via `USE_CUSTOM_WAKE_WORD`. That is
+how "hey tars" works without Espressif training a model. The default is
+`hey tars`.
+
+MultiNet takes plain words and converts them to phonemes on the device. The
+boot log shows the result -- `Command 1: hd TnRZ` is "hey" plus T-AA-R-Z, i.e.
+"tars" understood as a word rather than spelled out. It runs inside the same
+AFE pipeline, so AEC is unaffected. The warning `wakenet model not found` is
+expected: no WakeNet is packed when MultiNet is the detector.
+
+A command recogniser is less robust than a detector trained on one phrase. If
+it wakes on its own or needs repeating, lower or raise `WAKE_THRESHOLD`
+(default 20; lower is more sensitive), or fall back to `wn9_computer_tts`.
+
+Ending a conversation: a click on PWR, the firmware's own 120 s timeout when
+the gateway sends nothing, or saying "that's all, TARS" -- the gateway answers
+"Standing by." and closes the socket, which the board treats as the end of a
+chat.
+
+### Flashing
+
+The build produces `firmware/build/tars-<wake word>/`: one file per partition
+plus esptool's `flash_args`. **Never flash a merged image from `0x0`.** It pads
+every gap with `0xFF`, NVS at `0x9000` included, and wipes the Wi-Fi
+credentials -- the board comes back as the `TARS-XXXX` pairing hotspot.
+
+Other ESP32 projects live on the same desk and the COM port moves between
+plugs, so prove it is TARS before writing anything:
+
+```bash
+python -m esptool --port COMx read-mac          # must be aa:bb:cc:dd:ee:01
+cd firmware/build/tars-hey-tars
+python -m esptool --port COMx --baud 921600 write-flash @flash_args
+```
+
+The xiaozhi app exposes its own USB CDC port, which ignores esptool's reset.
+If the port will not open, enter download mode by hand: power off with a long
+press on PWR, unplug, hold VOL- (BOOT, GPIO0), plug back in, release.
+
 ### USE_DEVICE_AEC changes the conversation protocol
 
 Enabling it does more than clean up echo: the board switches to **realtime**
@@ -124,7 +168,8 @@ the volume button no longer leaves it silently muted.
 `firmware/backup/waveshare-factory-16MB.bin` is a full dump of the original
 Waveshare firmware taken before the first flash
 (sha256 `76d4795f2af0a1809d01111a6eefa167a5990f7febcbbb8f7cdb3cde0d311c16`).
-It is gitignored for size. Restore with:
+It is gitignored for size. This one *should* go to `0x0` whole -- it carries
+the factory NVS, so expect to set Wi-Fi up again afterwards. Restore with:
 
 ```bash
 python -m esptool --port COM15 --baud 921600 write-flash 0x0 waveshare-factory-16MB.bin

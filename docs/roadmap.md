@@ -12,7 +12,9 @@ You speak -> dual mics -> Wi-Fi -> VM -> AI -> Wi-Fi -> speaker.
 - [x] VM `tars-ai` at 192.168.1.10, service under systemd
 - [x] Board flashed with **our own firmware build** (see `firmware/README.md`)
 - [x] Continuous conversation — no button between turns
-- [x] Bilingual: Polish and English, detected and answered in kind
+- [x] Bilingual input: Polish and English are both understood; replies are
+      pinned to English (`persona.language: en`) because every Polish Piper
+      voice sounded wrong -- `language: auto` brings answering in kind back
 - [x] Console-style transcript, no avatar, Polish-capable mono font
 - [x] `server.auth_token` enforced
 - [x] Latency: 12.3s -> ~0.9s to first audio
@@ -21,7 +23,9 @@ You speak -> dual mics -> Wi-Fi -> VM -> AI -> Wi-Fi -> speaker.
 - [x] Voice tuning — judged through the board's speaker with `/debug/say`;
       grit (`exciter 4.0`, `rasp 0.30`) and a faster tempo (`length_scale
       0.88`) both lost to the clean voice, which stays
-- [ ] Wake word (still the Chinese `wn9_nihaoxiaozhi`)
+- [x] Wake word "hey tars" through MultiNet7, no model training needed --
+      on trial; `wn9_computer_tts` is the fallback if it misfires
+- [x] "That's all, TARS" ends a conversation
 - [ ] Strip the Chinese fonts and emoji from the assets partition
 
 **Cost: 0 zł.** Hardware was on hand; Groq, Whisper and Piper are free.

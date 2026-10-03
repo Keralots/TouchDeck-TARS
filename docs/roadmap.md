@@ -18,8 +18,10 @@ You speak -> dual mics -> Wi-Fi -> VM -> AI -> Wi-Fi -> speaker.
 - [x] Console-style transcript, no avatar, Polish-capable mono font
 - [x] `server.auth_token` enforced
 - [x] Latency: 12.3s -> ~0.9s to first audio
-- [x] Home control — nine Home Assistant entities behind an allowlist, plus
-      four climate sensors, decided by a separate router model
+- [x] Home control — Home Assistant entities behind an allowlist, decided by
+      a separate router model: switches, blinds, light colour and brightness,
+      speaker volume, the radio on and off, the robot vacuum, and read-only
+      sensors (PC running, power draw, weather, four thermometers)
 - [x] Voice tuning — judged through the board's speaker with `/debug/say`;
       grit (`exciter 4.0`, `rasp 0.30`) and a faster tempo (`length_scale
       0.88`) both lost to the clean voice, which stays
@@ -32,7 +34,9 @@ You speak -> dual mics -> Wi-Fi -> VM -> AI -> Wi-Fi -> speaker.
 
 ### House control
 
-TARS switches nine things and reads four thermometers. The allowlist generates
+TARS switches and dims a dozen lights and devices, moves the blinds, sets the
+speaker volume, switches the radio, sends the vacuum out, and reads the PC's
+state, power meters, the weather and four thermometers. The allowlist generates
 the tool schema, so the 3D printer and the dishwasher are unreachable by
 construction rather than by instruction, and no `entity_id` ever reaches a
 prompt.

@@ -372,11 +372,17 @@ class Gateway:
                 "any history"
             )
         log.info(
-            "Home Assistant at %s: %s -- %d switches, %d blinds, %d sensors",
+            "Home Assistant at %s: %s -- %d switches (%d dimmable), %d blinds, "
+            "%d players, %d vacuums, %d buttons, %d readings, %d climate spots",
             self.home.base_url,
             message,
             len(self.home.switches),
+            len(self.home.lights),
             len(self.home.covers),
+            len(self.home.media),
+            len(self.home.vacuums),
+            len(self.home.buttons),
+            len(self.home.sensors),
             len(self.home.climate),
         )
 

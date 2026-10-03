@@ -59,12 +59,40 @@ _NO_ACTION_TOOL = {
     },
 }
 
+# One call per sentence is a limit of the model, not of this code. Measured
+# 2026-10-03: "turn off the backlight and turn on the LED bars" gets only the
+# first call from gpt-oss-20b, with or without parallel_tool_calls and with a
+# prompt asking for one call per action. Two commands need two sentences.
 _SYSTEM = (
     "You route household voice commands to exactly one tool call. Reply only "
     "with a tool call, never with text. The user speaks Polish or English. If "
     "the sentence is not a request to change or read something in the house, "
     f"call {NO_ACTION}."
 )
+
+
+def _context(referent: str | None, previous: str | None) -> str:
+    """The two hints for a pronoun, most recent first.
+
+    Order matters. Measured: with "the last device touched was ceiling_light"
+    first, "okay then, turn it on" after a sentence about the backlight still
+    switched the ceiling light. The previous sentence is newer than the last
+    action, so when it names a device, that is what "it" means.
+    """
+    lines = ["Only for resolving words like it, that or this."]
+    if previous:
+        lines.append(
+            f'The user\'s previous sentence was "{previous[:200]}". It has '
+            "already been handled; never act on it again. If it named a "
+            "device, it and that mean that device."
+        )
+    if referent:
+        lines.append(
+            f"Otherwise, the last device actually switched was {referent}."
+            if previous
+            else f"The last device actually switched was {referent}."
+        )
+    return " ".join(lines)
 
 
 class ToolRouter:
@@ -75,12 +103,14 @@ class ToolRouter:
         model: str,
         api_key: str | None = None,
         timeout: float = 8.0,
+        reasoning_effort: str | None = "low",
     ) -> None:
         self._home = home
         self._url = base_url.rstrip("/") + "/chat/completions"
         self._model = model
         self._api_key = api_key
         self._timeout = aiohttp.ClientTimeout(total=timeout)
+        self._reasoning_effort = reasoning_effort
         self._session: aiohttp.ClientSession | None = None
         self._tools = home.tool_schemas() + [_NO_ACTION_TOOL]
 
@@ -94,7 +124,12 @@ class ToolRouter:
             )
         return self._session
 
-    async def route(self, text: str, referent: str | None = None) -> list[ToolCall]:
+    async def route(
+        self,
+        text: str,
+        referent: str | None = None,
+        previous: str | None = None,
+    ) -> list[ToolCall]:
         """Decide what the sentence asks the house to do. Never raises.
 
         ``referent`` names the device this conversation last acted on. The
@@ -107,6 +142,13 @@ class ToolRouter:
         One line naming the last device is not a conversation. It is the
         smallest thing that makes a pronoun mean something.
 
+        ``previous`` is the user's sentence before this one, for the case the
+        last device cannot cover: a request that failed or was refused touched
+        nothing, so "set the backlight to green" followed by "okay, turn it
+        on" left "it" pointing at the ceiling light from two turns earlier.
+        It is marked as context, not as a request, so that "thanks" after a
+        command does not run the command again.
+
         A router that cannot be reached must cost the user a device, not a
         reply: TARS still speaks, the lamp simply does not move, and the log
         says why. Raising here would trade a working conversation for a failed
@@ -114,7 +156,17 @@ class ToolRouter:
         """
         body = {
             "model": self._model,
-            "max_tokens": 150,
+            # gpt-oss reasons before it calls, and the reasoning counts against
+            # max_tokens. At the default effort and 150 tokens, the wider
+            # allowlist of 2026-10-03 made it think itself out of budget and
+            # return nothing -- "Zgas lampke" and both pronoun probes failed
+            # with an empty generation. At "low" a decision costs 40-75.
+            "max_tokens": 300,
+            **(
+                {"reasoning_effort": self._reasoning_effort}
+                if self._reasoning_effort
+                else {}
+            ),
             # The router is not being creative. Sampling only adds variance to
             # a decision that should be the same every time it is asked.
             "temperature": 0.0,
@@ -123,16 +175,8 @@ class ToolRouter:
             "messages": [
                 {"role": "system", "content": _SYSTEM},
                 *(
-                    [
-                        {
-                            "role": "system",
-                            "content": (
-                                "For resolving words like it, that or this: "
-                                f"the last device touched here was {referent}."
-                            ),
-                        }
-                    ]
-                    if referent
+                    [{"role": "system", "content": _context(referent, previous)}]
+                    if referent or previous
                     else []
                 ),
                 {"role": "user", "content": text},
@@ -220,4 +264,5 @@ def build(
         model=str(raw["model"]),
         api_key=raw.get("api_key"),
         timeout=float(raw.get("timeout", 8.0)),
+        reasoning_effort=raw.get("reasoning_effort", "low"),
     )

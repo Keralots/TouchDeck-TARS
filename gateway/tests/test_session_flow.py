@@ -370,6 +370,9 @@ class SpyHome:
     def tool_schemas(self) -> list[dict]:
         return [{"type": "function", "function": {"name": "set_switch"}}]
 
+    def mentioned(self, text: str) -> str | None:
+        return "backlight" if "backlight" in text.lower() else None
+
     async def dispatch(self, name: str, arguments: dict) -> str:
         self.dispatched.append((name, arguments))
         return self.outcome
@@ -409,7 +412,7 @@ async def test_a_successful_command_runs_the_tool_without_a_second_call(
 @pytest.mark.asyncio
 async def test_a_reading_earns_a_second_pass_that_carries_the_value(wired):
     session, socket, _, _, tts, _ = wired
-    call = ToolCall(id="c2", name="get_climate", arguments={"place": "office"})
+    call = ToolCall(id="c2", name="read_sensor", arguments={"sensor": "office"})
     llm = FakeLLM([call], then=["[neutral] Dwadziescia piec stopni."])
     home = SpyHome(outcome="OK: the office -- temperature 25.9C, humidity 52.3%")
     wire_home(wired, llm, home)
@@ -468,7 +471,7 @@ class SpyRouter:
         self.asked: list[str] = []
         self.referents: list[str | None] = []
 
-    async def route(self, text: str, referent: str | None = None):
+    async def route(self, text: str, referent: str | None = None, previous=None):
         self.asked.append(text)
         self.referents.append(referent)
         return list(self.calls)
@@ -518,7 +521,7 @@ async def test_a_dead_router_still_leaves_tars_talking(wired):
     wire_home(wired, llm, home)
 
     class DeadRouter:
-        async def route(self, text, referent=None):
+        async def route(self, text, referent=None, previous=None):
             return []  # ToolRouter swallows its own failures
 
     session._router = DeadRouter()
@@ -541,7 +544,7 @@ async def test_the_next_turn_knows_what_it_refers_to(wired):
             self.referents = []
             self.calls = [call]
 
-        async def route(self, text, referent=None):
+        async def route(self, text, referent=None, previous=None):
             self.referents.append(referent)
             out, self.calls = self.calls, []
             return out
@@ -670,3 +673,112 @@ async def test_a_turn_that_never_falls_silent_says_so(wired, caplog):
             await session._on_binary(hum)
     reports = [r for r in caplog.messages if "turn still open after 10s" in r]
     assert len(reports) == 1
+
+
+# --------------------------------------------- claims the router did not back
+
+
+def test_an_announced_switch_is_recognised_as_a_claim():
+    for said in ("On.", "Off.", "Turning it on.", "Switching the lamp off.",
+                 "Zapalam lampke.", "Włączam.", "Checking. Give me a moment."):
+        assert session_module.claims_action(said), said
+
+
+def test_ordinary_talk_is_not_a_claim():
+    # From the 2026-10-03 conversation: the replies where the router rightly
+    # did nothing must not earn a correction.
+    for said in ("I don't have access to your PC.", "Noted.",
+                 "I didn't turn anything down.", "No.",
+                 "I can turn it on or off, but I cannot change its color.",
+                 "Humour setting is at seventy."):
+        assert not session_module.claims_action(said), said
+
+
+@pytest.mark.asyncio
+async def test_a_claimed_switch_that_never_happened_is_corrected_aloud(wired):
+    """Seen on real hardware: the persona said "On." while the router could
+    not tell which device was meant. Nothing moved, and next turn TARS
+    insisted he had switched it, because his own claim was all the history
+    held."""
+    session, socket, _, _, tts, memory = wired
+    wire_home(wired, FakeLLM(["[confident] On."]), SpyHome())
+    session._router = SpyRouter([])
+
+    await speak_one_turn(session)
+
+    assert tts.spoken[0] == "On."
+    assert tts.spoken[-1].startswith("Correction: nothing in the house changed")
+    stored = await memory.recent("aa:bb:cc:dd:ee:ff", 10)
+    assert any("Correction" in (m.get("content") or "") for m in stored)
+
+
+@pytest.mark.asyncio
+async def test_a_claim_the_router_backed_is_not_corrected(wired):
+    session, _, _, _, tts, _ = wired
+    call = ToolCall(id="r1", name="set_switch",
+                    arguments={"device": "desk_lamp", "state": "on"})
+    wire_home(wired, FakeLLM(["[confident] On."]), SpyHome())
+    session._router = SpyRouter([call])
+
+    await speak_one_turn(session)
+
+    assert not any("Correction" in line for line in tts.spoken)
+
+
+@pytest.mark.asyncio
+async def test_plain_conversation_is_not_corrected(wired):
+    session, _, _, _, tts, _ = wired
+    wire_home(wired, FakeLLM(["[neutral] Bywalo gorzej."]), SpyHome())
+    session._router = SpyRouter([])
+
+    await speak_one_turn(session)
+
+    assert not any("Correction" in line for line in tts.spoken)
+
+
+@pytest.mark.asyncio
+async def test_the_router_hears_the_previous_sentence(wired):
+    """"Set the backlight to green" touched nothing, so the last device still
+    named the ceiling light, and "okay, turn it on" could not be resolved."""
+    session, _, asr, *_ = wired
+    seen = []
+
+    class Recording:
+        async def route(self, text, referent=None, previous=None):
+            seen.append(previous)
+            return []
+
+    wire_home(wired, FakeLLM(["[neutral] Hm."]), SpyHome())
+    session._router = Recording()
+
+    asr.text = "Set the backlight to green."
+    await speak_one_turn(session)
+    asr.text = "Okay then, turn it on."
+    await speak_one_turn(session)
+
+    assert seen == [None, "Set the backlight to green."]
+
+
+@pytest.mark.asyncio
+async def test_a_device_named_but_not_touched_becomes_the_referent(wired):
+    """Measured twice on the real router: with the ceiling light as the last
+    device, "okay then, turn it on" after a sentence about the backlight
+    switched the ceiling light, whatever the context wording said."""
+    session, _, asr, *_ = wired
+    seen = []
+
+    class Recording:
+        async def route(self, text, referent=None, previous=None):
+            seen.append(referent)
+            return []
+
+    wire_home(wired, FakeLLM(["[neutral] Hm."]), SpyHome())
+    session._router = Recording()
+    session._last_device = "ceiling_light"
+
+    asr.text = "Can you set my PC backlight to green?"
+    await speak_one_turn(session)
+    asr.text = "Okay then, turn it on."
+    await speak_one_turn(session)
+
+    assert seen == ["ceiling_light", "backlight"]

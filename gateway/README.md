@@ -122,6 +122,18 @@ than filtering what the model produces: an entity that is not listed has no
 name the model could say. No `entity_id` reaches a prompt. See the block in
 `config.example.yaml` for the shape, and add a device in four lines.
 
+The tables, each with its own tool: `switches` (on/off; add `brightness: true`
+and `color: true` to a light and it is also offered to `set_light`), `covers`,
+`media` (volume and mute, capped by `max_volume`), `vacuums`, `buttons`
+(infrared presses, which never confirm), `sensors` (read-only, one entity each;
+the thermometers in `climate` are read through the same tool). Colours are a
+fixed list of names in `homeassistant.py`; the model picks a word and the
+gateway owns the RGB. Keys must be unique across all tables.
+
+Every word in the allowlist is sent to the router on every turn. Groq caps the
+router model at 8k tokens per minute, and the schema is ~1.7k tokens, so keep
+descriptions short and leave them out where the key already says it.
+
 `router:` names the model that decides which tool to call. It is deliberately
 not the persona model: measured on this allowlist, the persona picks the right
 tool 5/9 with an empty history and 2/9 once a conversation has any, in every

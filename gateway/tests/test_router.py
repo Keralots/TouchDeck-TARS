@@ -36,7 +36,7 @@ def test_the_schema_offers_no_action_alongside_the_house():
     names = {t["function"]["name"] for t in make_router()._tools}
     assert NO_ACTION in names
     assert "set_switch" in names
-    assert "get_climate" in names
+    assert "read_sensor" in names
 
 
 def test_no_action_yields_no_calls():
@@ -156,3 +156,29 @@ def test_the_referent_reaches_the_model_when_there_is_one():
     asyncio.run(router.route("Turn it off."))
     systems = [m["content"] for m in sent["messages"] if m["role"] == "system"]
     assert not any("last device touched" in c for c in systems)
+
+
+def test_the_previous_sentence_is_context_not_a_command():
+    from tars.router import _context
+
+    text = _context(None, "Set the backlight to green.")
+    assert "Set the backlight to green." in text
+    assert "never act on it again" in text
+    assert "last device" not in text
+    assert "ceiling_light" in _context("ceiling_light", None)
+
+
+def test_the_previous_sentence_outranks_the_last_device():
+    """Measured: with the last device first, "okay then, turn it on" after a
+    sentence about the backlight switched the ceiling light instead."""
+    from tars.router import _context
+
+    text = _context("ceiling_light", "Set the backlight to green.")
+    assert text.index("backlight to green") < text.index("ceiling_light")
+
+
+def test_reasoning_effort_defaults_low_and_can_be_unset():
+    home = build_home(HOME_RAW)
+    assert build_router({"base_url": "x", "model": "m"}, home)._reasoning_effort == "low"
+    unset = build_router({"base_url": "x", "model": "m", "reasoning_effort": None}, home)
+    assert unset._reasoning_effort is None

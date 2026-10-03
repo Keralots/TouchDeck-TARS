@@ -146,6 +146,11 @@ class Session:
         # What the house last did, so "turn it off" has something to mean.
         # Not history -- one device name, replaced each time.
         self._last_device: str | None = None
+        # The sentence before this one, for the router only. "Set the backlight
+        # to green" that could not be done, then "okay, turn it on" -- the
+        # backlight was never *touched*, so _last_device still named the
+        # ceiling light and the router could not resolve "it" at all.
+        self._last_request: str | None = None
         self._mcp = McpClient(self._send_mcp, label=device_id)
         self._setup_task: asyncio.Task[None] | None = None
 
@@ -437,10 +442,13 @@ class Session:
         # Started before the persona streams, so the decision matures while
         # TARS is already talking: house control costs nothing in first audio.
         routing = (
-            asyncio.create_task(self._router.route(text, self._last_device))
+            asyncio.create_task(
+                self._router.route(text, self._last_device, self._last_request)
+            )
             if self._router
             else None
         )
+        self._last_request = text
 
         # What was said before any tool ran. Everything after it belongs to the
         # follow-up turn, and the two are stored separately so the history
@@ -472,6 +480,29 @@ class Session:
                 await self._act_on(
                     calls, messages, spoken, said_before_tools, mute=voiceless
                 )
+            else:
+                # Nothing landed, but the sentence may still have been about a
+                # device -- one it could not change, or a question. That is
+                # what the next "it" means, more than whatever moved earlier.
+                named = self._home.mentioned(text) if self._home else None
+                if named:
+                    self._last_device = named
+
+            if not calls and self._router and spoken and claims_action(spoken[0]):
+                # The persona speaks while the router is still deciding, so it
+                # can announce a switch that never happens. Seen on real
+                # hardware: "On." for a lamp the router could not identify,
+                # and on the next turn TARS insisted he had switched it -- his
+                # own claim was all the history said. Saying so out loud fixes
+                # the room, and being spoken it lands in the history too.
+                log.info(
+                    "[%s] reply claimed an action the router did not take: %r",
+                    self.device_id,
+                    spoken[0],
+                )
+                correction = _CORRECTION.get(self._language or "", _CORRECTION["en"])
+                spoken.append(correction)
+                await self._speak(correction)
 
             if voiceless and not spoken:
                 await self._speak(
@@ -678,7 +709,14 @@ class Session:
         ]
         # No tools on the second pass. The model has its answer; offering the
         # tools again invites it to switch the lamp a second time.
-        await self._stream_reply(follow_up, None, spoken)
+        try:
+            await self._stream_reply(follow_up, None, spoken)
+        except ProviderUnavailable as exc:
+            # Seen on 2026-10-03: a reading succeeded, the second pass hit
+            # qwen's per-minute cap, and the exception escaped the turn -- the
+            # board sat in "speaking" for 25 s and looked deaf.
+            log.error("[%s] LLM unavailable after tools: %s", self.device_id, exc)
+            await self._speak("The house answered. My voice did not.")
 
     async def take_snapshot(self, upload_url: str, quality: int = 80) -> None:
         """Ask the board to JPEG its screen and POST it to us."""
@@ -886,12 +924,41 @@ def is_speech(text: str) -> bool:
 #
 # Said twice is still a goodbye: "To wszystko. To wszystko." reached the
 # gateway on real hardware and was answered as a question.
+#
+# "That's all cars." also reached the gateway, on 2026-10-03.
 _DISMISSAL_ONCE = (
     r"(?:(?:that'?s|that is) all(?: for (?:now|today))?|to wszystko)"
-    r"(?: (?:tars|tarz|tarts|stars))?"
+    r"(?: (?:tars|tarz|tarts|stars|cars|tarsy))?"
 )
 _DISMISSAL = re.compile(rf"{_DISMISSAL_ONCE}(?: {_DISMISSAL_ONCE})?")
 _DISMISSAL_REPLY = "Standing by."
+
+
+# First-person announcements of a change, the way the persona makes them while
+# the router is still working: "On.", "Turning it on.", "Zapalam lampke."
+# Matched against the opening clause only. That is where the persona puts the
+# action, and later sentences are more often about the past ("I turned the
+# light off earlier") than claims about this turn.
+_CLAIM = re.compile(
+    r"^(?:on|off|done|lights? (?:on|off)|gotowe|zrobione)\W*$"
+    r"|\b(?:turning|switching|dimming|brightening|opening|closing|starting|"
+    r"setting (?:it|the|them)|sending|pressing (?:it|the)|checking|"
+    r"wlaczam|wylaczam|zapalam|gasze|odpalam|otwieram|zamykam|ustawiam|"
+    r"sciemniam|rozjasniam|sprawdzam)\b",
+    re.IGNORECASE,
+)
+_PL_FOLD = str.maketrans("ąćęłńóśźż", "acelnoszz")
+
+_CORRECTION = {
+    "en": "Correction: nothing in the house changed. Which device did you mean?",
+    "pl": "Poprawka: nic w domu sie nie zmienilo. Ktore urzadzenie?",
+}
+
+
+def claims_action(sentence: str) -> bool:
+    """Does this opening clause announce that something in the house moved?"""
+    folded = sentence.strip().lower().translate(_PL_FOLD)
+    return _CLAIM.search(folded) is not None
 
 
 def is_dismissal(text: str) -> bool:

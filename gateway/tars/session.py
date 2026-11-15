@@ -112,6 +112,7 @@ class Session:
     ) -> None:
         self.websocket = websocket
         self.device_id = device_id
+        self._memory_id = config.memory.memory_id(device_id)
         self.session_id = uuid.uuid4().hex
         self.config = config
 
@@ -416,11 +417,11 @@ class Session:
         if is_dismissal(text):
             await self._dismiss()
             return
-        await self._memory.append(self.device_id, "user", text)
+        await self._memory.append(self._memory_id, "user", text)
 
         messages = [{"role": "system", "content": self._persona.system_prompt()}]
         messages += await self._memory.recent(
-            self.device_id, self.config.memory.recent_turns
+            self._memory_id, self.config.memory.recent_turns
         )
 
         await self._send(protocol.tts_start(self.session_id))
@@ -530,7 +531,7 @@ class Session:
             # the calls themselves; only the follow-up is left to record.
             remainder = " ".join(spoken[said_before_tools:]).strip()
             if remainder:
-                await self._memory.append(self.device_id, "assistant", remainder)
+                await self._memory.append(self._memory_id, "assistant", remainder)
             log.info(
                 "[%s] first audio %s, done %.2fs: %s",
                 self.device_id,
@@ -680,14 +681,14 @@ class Session:
             for call in calls
         ]
         await self._memory.append(
-            self.device_id,
+            self._memory_id,
             "assistant",
             " ".join(spoken[:said_before_tools]).strip(),
             tool_calls=wire_calls,
         )
         for call, result in zip(calls, results):
             await self._memory.append(
-                self.device_id, "tool", result["content"], tool_call_id=call.id
+                self._memory_id, "tool", result["content"], tool_call_id=call.id
             )
 
         failed = any(

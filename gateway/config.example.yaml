@@ -125,6 +125,10 @@ memory:
   # Every one of these is re-sent on every request, so this is also the biggest
   # lever on how many turns a daily token budget buys.
   recent_turns: 12
+  # A second terminal that should carry on the same conversation: its
+  # Device-Id (MAC) mapped to the Device-Id whose memory it shares.
+  # aliases:
+  #   "aa:bb:cc:dd:ee:02": "aa:bb:cc:dd:ee:01"
 
 # Asserted on the board over MCP every time it connects. The board remembers
 # these across reboots, so a stray long-press on the volume button otherwise

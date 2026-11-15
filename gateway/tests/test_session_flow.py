@@ -228,6 +228,20 @@ async def test_turn_is_persisted_for_the_next_one(wired):
 
 
 @pytest.mark.asyncio
+async def test_an_aliased_terminal_shares_the_memory(wired):
+    session, _, _, llm, _, memory = wired
+    await memory.append("aa:bb:cc:dd:ee:01", "user", "Remember the blue mug.")
+    session.config.memory.aliases = {"AA:BB:CC:DD:EE:FF": "aa:bb:cc:dd:ee:01"}
+    session._memory_id = session.config.memory.memory_id(session.device_id)
+    await speak_one_turn(session)
+
+    assert any("blue mug" in str(m.get("content")) for m in llm.messages)
+    assert await memory.recent("aa:bb:cc:dd:ee:ff", 10) == []
+    shared = await memory.recent("aa:bb:cc:dd:ee:01", 10)
+    assert [t["role"] for t in shared] == ["user", "user", "assistant"]
+
+
+@pytest.mark.asyncio
 async def test_short_noise_does_not_start_a_turn(wired):
     session, socket, asr, *_ = wired
     await session._on_text(json.dumps({"type": "hello", "version": 1}))

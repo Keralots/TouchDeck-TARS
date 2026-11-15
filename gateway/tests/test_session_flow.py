@@ -665,6 +665,26 @@ async def test_that_s_all_tars_says_goodbye_and_hangs_up(wired, monkeypatch):
 
 
 @pytest.mark.asyncio
+async def test_a_listen_start_after_the_goodbye_does_not_stop_the_hang_up(wired, monkeypatch):
+    # A turn-based board reopens capture once "Standing by." has played,
+    # while the server is still waiting out the drain before it closes.
+    session, socket, asr, *_ = wired
+    monkeypatch.setattr(session_module, "_PLAYBACK_DRAIN_S", 0.3)
+    asr.text = "That's all, TARS."
+    await session._on_text(json.dumps({"type": "hello", "version": 1}))
+    await session._on_text(json.dumps({"type": "listen", "state": "start", "mode": "auto"}))
+    frame = b"@" * (FRAME_BYTES // 2)
+    for _ in range(30):
+        await session._on_binary(frame)
+    await session._on_text(json.dumps({"type": "listen", "state": "stop"}))
+    reply = session._reply_task
+    await asyncio.sleep(0.1)
+    await session._on_text(json.dumps({"type": "listen", "state": "start", "mode": "auto"}))
+    await reply
+    assert socket.closed is True
+
+
+@pytest.mark.asyncio
 async def test_an_ordinary_turn_leaves_the_line_open(wired):
     session, socket, *_ = wired
     await speak_one_turn(session)

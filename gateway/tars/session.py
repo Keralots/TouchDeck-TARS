@@ -154,6 +154,10 @@ class Session:
         self._last_request: str | None = None
         self._mcp = McpClient(self._send_mcp, label=device_id)
         self._setup_task: asyncio.Task[None] | None = None
+        # Set once "that's all" is heard. A turn-based board sends listen start
+        # as soon as the goodbye has played, which would otherwise cancel the
+        # reply task -- and the hang-up with it.
+        self._dismissing = False
 
     # ---------------------------------------------------------------- lifecycle
 
@@ -264,6 +268,9 @@ class Session:
 
     async def _on_listen(self, message: dict[str, Any]) -> None:
         state = message.get("state")
+        if self._dismissing:
+            log.debug("[%s] ignoring listen %s while hanging up", self.device_id, state)
+            return
         if state == "start":
             self._cancel_reply()
             self._utterance.clear()
@@ -770,6 +777,7 @@ class Session:
         of the daily token budget, nor worth remembering.
         """
         log.info("[%s] dismissed; closing the audio channel", self.device_id)
+        self._dismissing = True
         await self._send(protocol.tts_start(self.session_id))
         try:
             await self._speak(_DISMISSAL_REPLY)

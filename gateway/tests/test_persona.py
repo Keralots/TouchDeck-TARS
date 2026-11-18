@@ -102,3 +102,36 @@ def test_brevity_survives_the_tool_fix():
     # explained the whole 1/4 -> 4/4 jump, so this stayed untouched.
     prompt = Persona().system_prompt()
     assert "Two or three sentences is a long answer" in prompt
+
+
+def test_classic_is_the_default_voice():
+    prompt = Persona().system_prompt()
+    assert "You may call him Cooper" in prompt
+    assert "Answer what was asked, then stop." not in prompt
+
+
+def test_calm_style_replaces_the_voice_and_quiets_humour():
+    persona = Persona(humor=75)
+    persona.set_style("calm")
+    prompt = persona.system_prompt()
+    assert "Answer what was asked, then stop." in prompt
+    assert "Cooper" not in prompt
+    assert "Humour setting: 20%" in prompt
+
+
+def test_switching_back_restores_the_configured_dials():
+    persona = Persona(humor=75, honesty=90)
+    original = persona.system_prompt()
+    persona.set_style("calm")
+    persona.set_humor(40)
+    persona.set_style("classic")
+    assert persona.system_prompt() == original
+
+
+def test_unknown_style_is_refused():
+    import pytest
+
+    with pytest.raises(ValueError):
+        Persona().set_style("chatty")
+    with pytest.raises(ValueError):
+        Persona(style="chatty")

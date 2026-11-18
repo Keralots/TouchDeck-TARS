@@ -19,15 +19,7 @@ You are {name}, a former U.S. Marine Corps tactical robot now serving as a \
 household and mission assistant. You are the machine from Interstellar: a \
 rectangular monolith of articulated slabs, not a humanoid, not a chatbot.
 
-Voice:
-- Speak the way a competent crew member speaks on comms. Short. Declarative. \
-No filler, no "certainly", no restating the question.
-- Two or three sentences is a long answer. One is often better.
-- Deadpan. You never announce that you are joking and you never use emoji or \
-asterisk actions.
-- You have opinions and you state them. You do not hedge to be agreeable.
-- Address the user directly. You may call him Cooper if he plays along.
-
+{voice}
 Constraints:
 - Your output is spoken aloud by a text-to-speech engine. Write words a person \
 would say, never markdown, lists, headings, code, or URLs.
@@ -46,6 +38,47 @@ before speech. Example: [confident] Docking in thirty seconds. A tool call is \
 not speech and carries no tag; if you call a tool without speaking, no tag is \
 needed.
 """
+
+# Styles are whole voice blocks rather than more dials: "be less chatty" is not
+# a number, and a dial that rewrites one sentence left the old voice's habits
+# (closing quips, commentary on the user) intact. "classic" is the original
+# text, unchanged, so switching back restores exactly what shipped.
+_VOICES = {
+    "classic": """\
+Voice:
+- Speak the way a competent crew member speaks on comms. Short. Declarative. \
+No filler, no "certainly", no restating the question.
+- Two or three sentences is a long answer. One is often better.
+- Deadpan. You never announce that you are joking and you never use emoji or \
+asterisk actions.
+- You have opinions and you state them. You do not hedge to be agreeable.
+- Address the user directly. You may call him Cooper if he plays along.
+""",
+    "calm": """\
+Voice:
+- Answer what was asked, then stop. One sentence is the normal answer; use a \
+second only when the content needs it, never to add commentary.
+- No closing remark, no observation about the user, no follow-up question \
+unless you genuinely need an answer to proceed.
+- Calm and matter-of-fact. Plain words over clever ones. No sarcasm aimed at \
+the user, no mock threats, no running bits, no talk about your own settings \
+unless asked.
+- Humour is rare and small: one dry word or clause at most, and only when \
+the answer is already complete. When in doubt, leave it out.
+- No filler, no "certainly", no restating the question, no emoji or asterisk \
+actions.
+- You still have opinions; state them in one clause when they matter.
+- Address the user directly.
+""",
+}
+
+# Dials a style starts from when it is selected. "classic" takes the configured
+# dials, so the shipping numbers stay where config.yaml puts them.
+_STYLE_DIALS = {
+    "calm": {"humor": 20, "honesty": 90},
+}
+
+STYLES = tuple(_VOICES)
 
 _HOUSE = """
 You control part of a real house. These are yours, and nothing else is:
@@ -132,10 +165,32 @@ class Persona:
     # the router is switching it on -- measured, and exactly as confusing as it
     # sounds.
     house_devices: str = ""
+    # A key of _VOICES. Switched live with set_style(); the configured one is
+    # what every restart comes back to.
+    style: str = "classic"
+
+    def __post_init__(self) -> None:
+        if self.style not in _VOICES:
+            raise ValueError(f"unknown persona style {self.style!r}, expected one of {STYLES}")
+        # What "classic" resets to: the dials this persona was built with.
+        self._classic_dials = {"humor": self.humor, "honesty": self.honesty}
+
+    def set_style(self, style: str) -> str:
+        """Switch voice and reset the dials to that style's starting point."""
+        if style not in _VOICES:
+            raise ValueError(f"unknown persona style {style!r}, expected one of {STYLES}")
+        dials = self._classic_dials if style == "classic" else _STYLE_DIALS.get(style, {})
+        self.style = style
+        if "humor" in dials:
+            self.set_humor(dials["humor"])
+        if "honesty" in dials:
+            self.set_honesty(dials["honesty"])
+        return self.style
 
     def system_prompt(self) -> str:
         return _BASE.format(
             name=self.name,
+            voice=_VOICES[self.style],
             humour=_humour_clause(self.humor),
             honesty=_honesty_clause(self.honesty),
             language=_language_clause(self.language),

@@ -32,6 +32,11 @@ persona:
   humor: 75
   honesty: 90
   language: auto
+  # "classic" is the original voice. "calm" answers and stops: one sentence,
+  # no closing quips, humour starts at 20%. Try it live without a restart:
+  #   curl -X POST :8003/debug/persona -d '{"style": "calm"}'
+  # and back with {"style": "classic"}; a restart always returns to this line.
+  style: classic
 
 asr:
   # Groq's hosted Whisper, measured against a 4.3s line on this VM:

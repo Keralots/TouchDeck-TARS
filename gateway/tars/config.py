@@ -71,6 +71,8 @@ class PersonaConfig:
     humor: int = 75
     honesty: int = 90
     language: str = "en"
+    # "classic" is the original voice; "calm" is terser with humour nearly off.
+    style: str = "classic"
 
 
 @dataclass

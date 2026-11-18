@@ -86,7 +86,10 @@ class Gateway:
         device_id = headers.get("Device-Id") or headers.get("device-id") or "unknown"
         client_id = headers.get("Client-Id") or headers.get("client-id") or ""
 
-        log.info("device connected: %s (client %s)", device_id, client_id or "-")
+        log.info(
+            "device connected: %s (client %s), persona style=%s humor=%d",
+            device_id, client_id or "-", self.persona.style, self.persona.humor,
+        )
         session = Session(
             websocket,
             device_id=device_id,

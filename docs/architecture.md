@@ -23,7 +23,9 @@ cancellation on the ES7210, wake-word detection via ESP-SR, VAD, and Opus
 encoding. Everything downstream of "here is a clean utterance" is ordinary
 server work and belongs where there is CPU and RAM.
 
-Consequence: two TARS terminals can later share one brain.
+Consequence: two TARS terminals can share one brain -- and do. A Waveshare
+ESP32-P4 7B (the separate TouchDeck project) connects as a second plain xiaozhi
+client and, through `memory.aliases`, carries on the board's conversation.
 
 ## Firmware: reuse, do not rewrite
 

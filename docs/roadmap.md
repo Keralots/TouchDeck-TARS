@@ -28,6 +28,11 @@ You speak -> dual mics -> Wi-Fi -> VM -> AI -> Wi-Fi -> speaker.
 - [x] Wake word "hey tars" through MultiNet7, no model training needed --
       on trial; `wn9_computer_tts` is the fallback if it misfires
 - [x] "That's all, TARS" ends a conversation
+- [x] Second terminal: a Waveshare ESP32-P4 7B (the TouchDeck project) talks to
+      the same gateway as a plain xiaozhi client and shares the board's
+      memory through `memory.aliases`; better mics and speaker than the 1.54"
+- [x] Persona styles: `classic` (original) and `calm` (terser, humour nearly
+      off), switched live with `/debug/persona` -- calm on trial
 - [ ] Strip the Chinese fonts and emoji from the assets partition
 
 **Cost: 0 zł.** Hardware was on hand; Groq, Whisper and Piper are free.

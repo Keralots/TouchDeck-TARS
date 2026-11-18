@@ -28,13 +28,15 @@ persona:
   # Polish question gets read aloud by the Polish speaker.
   # TARS is American in the film, so English stays the default character.
   # Interstellar's settings. TARS ships at 90% honesty and a humor setting the
-  # crew keeps adjusting. Both are live-tunable through the settings tool.
+  # crew keeps adjusting. Both can be changed live with POST /debug/persona
+  # (see gateway/README.md); a restart returns to the values here.
   humor: 75
   honesty: 90
   language: auto
   # "classic" is the original voice. "calm" answers and stops: one sentence,
   # no closing quips, humour starts at 20%. Try it live without a restart:
   #   curl -X POST :8003/debug/persona -d '{"style": "calm"}'
+  #   curl.exe -X POST "192.168.1.10:8003/debug/persona?style=calm"  (PowerShell)
   # and back with {"style": "classic"}; a restart always returns to this line.
   style: classic
 

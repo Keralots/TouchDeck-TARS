@@ -35,8 +35,18 @@ cp config.example.yaml config.yaml   # then edit it
 ./.venv/bin/python -m tars --config config.yaml --log-level DEBUG
 ```
 
-Two ports open: the WebSocket on 8000 and an HTTP endpoint on 8003 serving
-`/xiaozhi/ota/` (what points the device at us) and `/health`.
+Two ports open: the WebSocket on 8000 and an HTTP endpoint on 8003 serving:
+
+| Path | What |
+|---|---|
+| `/xiaozhi/ota/` | what points the device at us (WebSocket URL + auth token) |
+| `GET /health` | connected devices and the live persona |
+| `GET/POST /debug/persona` | read or switch persona style and dials live |
+| `POST /debug/say` | play a line on a board with trial voice settings |
+| `POST /debug/snapshot` | make the board photograph its own screen |
+
+Everything under `/debug/` is unauthenticated and changes nothing on disk;
+keep port 8003 on the LAN.
 
 ## Test without hardware
 
@@ -69,6 +79,43 @@ by ear; below about 0.85 it stops sounding like a person.
 
 **`persona.humor` / `persona.honesty`** — rewrite the system prompt rather than
 selecting between prompts, so the voice stays continuous across the range.
+
+**`persona.style`** — the one thing that *does* select a different block: the
+dials could not make TARS less chatty, because the closing quips and remarks
+about the user came from the voice text, not the humour number.
+
+| Style | Voice |
+|---|---|
+| `classic` | the original, unchanged; dials from config (75 / 90) |
+| `calm` | answers and stops, one sentence by default, no closing quips or sarcasm; starts at humour 20 |
+
+Try one live, on every device from the next turn, without a restart:
+
+```bash
+curl -X POST 192.168.1.10:8003/debug/persona -d '{"style": "calm"}'
+curl -X POST 192.168.1.10:8003/debug/persona -d '{"style": "calm", "humor": 35}'
+curl -X POST 192.168.1.10:8003/debug/persona -d '{"style": "classic"}'
+```
+
+The same keys work as query parameters, which is the form to use from Windows
+PowerShell 5.1 -- it strips the quotes out of a JSON argument to `curl.exe`,
+and the gateway answers "Expecting property name enclosed in double quotes":
+
+```powershell
+curl.exe -X POST "192.168.1.10:8003/debug/persona?style=calm"
+curl.exe -X POST "192.168.1.10:8003/debug/persona?style=calm&humor=35"
+curl.exe -X POST "192.168.1.10:8003/debug/persona?style=classic"
+```
+
+Selecting a style resets the dials to its starting point; `classic` returns to
+the configured ones. Nothing is persisted -- a restart returns to
+`config.yaml`, so make a style permanent there. Measured once against classic:
+calm cut small talk to a clause, but explained things in longer, flatter
+sentences rather than shorter ones.
+
+**`memory.aliases`** — a second terminal sharing another's conversation. Maps
+its Device-Id (MAC) to the one whose memory it uses; the TouchDeck 7B runs this
+way against the TARS board. Persona and its style are global, not per device.
 
 ## Swapping the talking model
 

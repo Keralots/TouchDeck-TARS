@@ -288,14 +288,24 @@ class Gateway:
     async def _handle_persona(self, request: web.Request) -> web.Response:
         """Read or switch the persona live, for trying a style on real turns.
 
-        POST body: {"style": ..., "humor": ..., "honesty": ...}, all optional.
+        POST body: {"style": ..., "humor": ..., "honesty": ...}, all optional,
+        or the same keys as query parameters (?style=calm&humor=30) -- which
+        survive Windows PowerShell, whose native-command quoting strips the
+        quotes out of a JSON body. Query keys win over body keys.
         A style resets the dials to its starting point; dials given alongside
         it are applied after. Takes effect on the next turn of every device.
         Nothing is persisted: a restart returns to config.yaml.
         """
         if request.method == "POST":
             try:
-                body = await request.json()
+                body = await request.json() if request.can_read_body else {}
+                if not isinstance(body, dict):
+                    raise TypeError("body must be a JSON object")
+                body = {**body, **request.query}
+                if "humor" in body:
+                    body["humor"] = int(body["humor"])
+                if "honesty" in body:
+                    body["honesty"] = int(body["honesty"])
                 if "style" in body:
                     self.persona.set_style(str(body["style"]))
                 if "humor" in body:

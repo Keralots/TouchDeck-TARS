@@ -17,7 +17,8 @@ the ESP32 and (later) the Raspberry Pi only capture audio/video and render state
 
 ## Status
 
-Stage 1 — voice conversation on the Waveshare ESP32-S3-Touch-LCD-1.54.
+Stage 1 — voice conversation on the Waveshare ESP32-S3-Touch-LCD-1.54, plus a
+Waveshare ESP32-P4 7B (TouchDeck project) as a second terminal on the same brain.
 Mechanics (TARS-AI Community V3) come later; see `docs/roadmap.md`.
 
 ## Quick start

@@ -685,6 +685,36 @@ async def test_a_listen_start_after_the_goodbye_does_not_stop_the_hang_up(wired,
 
 
 @pytest.mark.asyncio
+async def test_calm_mode_by_voice_switches_the_persona_without_the_llm(wired):
+    session, socket, asr, llm, tts, memory = wired
+    asr.text = "TARS, calm mode."
+
+    await speak_one_turn(session)
+
+    assert tts.spoken == ["Calm mode."]
+    assert session._persona.style == "calm"
+    assert llm.calls == []
+    assert await memory.recent("aa:bb:cc:dd:ee:ff", 10) == []
+    assert socket.closed is False
+
+    # The next ordinary turn is answered in the new voice.
+    asr.text = "How are you?"
+    await speak_one_turn(session)
+    assert "Answer what was asked, then stop." in llm.messages[0]["content"]
+
+
+@pytest.mark.asyncio
+async def test_humour_by_voice_moves_only_the_dial(wired):
+    session, _, asr, llm, tts, _ = wired
+    asr.text = "Humour 30 percent."
+    await speak_one_turn(session)
+    assert tts.spoken == ["Humour setting 30 percent."]
+    assert session._persona.humor == 30
+    assert session._persona.style == "classic"
+    assert llm.calls == []
+
+
+@pytest.mark.asyncio
 async def test_an_ordinary_turn_leaves_the_line_open(wired):
     session, socket, *_ = wired
     await speak_one_turn(session)

@@ -223,3 +223,54 @@ def split_emotion(reply: str, default: str = "neutral") -> tuple[str, str]:
     name = match.group(1).lower()
     text = reply[match.end() :].strip()
     return (name if name in EMOTIONS else default), text
+
+
+# Spoken control of the persona: "TARS, calm mode", "tryb klasyczny",
+# "humour 30 percent". Matched by the gateway before the LLM, the same way
+# "that's all" is, so a switch costs no tokens and cannot be talked out of.
+#
+# The whole utterance has to be the command, give or take the name and a
+# "please": "what is calm mode?" is a question, not a switch. A style needs
+# the word mode/style (or tryb/styl) next to it for the same reason.
+_PL_FOLD = str.maketrans("ąćęłńóśźż", "acelnoszz")
+_STYLE_WORDS = {
+    "calm": r"calm|calmer|come|quiet|quieter|spokojny|spokojniejszy|cichy|cichszy",
+    "classic": r"classic|classical|normal|default|original|klasyczny|normalny|domyslny|zwykly",
+}
+_NAME = r"(?:(?:hey|ok|okay) )?(?:tars|tarz|tarts|stars|cars|tarsy)"
+_POLITE = r"(?:please|prosze)"
+_SWITCH = (
+    r"(?:(?:switch|change|go|set|turn)(?: it)?(?: back)?(?: to| into)? |"
+    r"(?:use|enable|activate) |"
+    r"(?:przelacz|zmien|wlacz|ustaw)(?: sie)?(?: z powrotem)?(?: na)? )?"
+)
+_STYLE_COMMAND = re.compile(
+    rf"{_SWITCH}(?:(?:the|your) )?"
+    rf"(?:(?P<a>{'|'.join(_STYLE_WORDS.values())}) (?:mode|style|tryb|trybu|styl)"
+    rf"|(?:mode|style|tryb|styl) (?P<b>{'|'.join(_STYLE_WORDS.values())}))"
+)
+_HUMOR_COMMAND = re.compile(
+    r"(?:(?:set|change|put|ustaw|zmien) )?(?:(?:your|the|twoj) )?"
+    r"(?:humou?r|poczucie humoru)(?: setting| level| poziom)?"
+    r"(?: (?:to|at|na))? (?P<n>\d{1,3})(?: ?%| percent| procent| procentach)?"
+)
+
+
+def parse_persona_command(text: str) -> dict[str, object] | None:
+    """Is this utterance a spoken persona switch? Returns what to set, or None."""
+    cleaned = text.lower().replace("’", "'").translate(_PL_FOLD)
+    cleaned = re.sub(r"(\d)\s*%", r"\1 percent", cleaned)
+    cleaned = " ".join(re.sub(r"[^\w ]+", " ", cleaned).split())
+    cleaned = re.sub(rf"^(?:{_NAME} )?(?:{_POLITE} )?", "", cleaned)
+    cleaned = re.sub(rf"(?: {_POLITE})?(?: {_NAME})?(?: {_POLITE})?$", "", cleaned)
+
+    match = _STYLE_COMMAND.fullmatch(cleaned)
+    if match:
+        word = match.group("a") or match.group("b")
+        for style, words in _STYLE_WORDS.items():
+            if re.fullmatch(words, word):
+                return {"style": style}
+    match = _HUMOR_COMMAND.fullmatch(cleaned)
+    if match:
+        return {"humor": max(0, min(100, int(match.group("n"))))}
+    return None

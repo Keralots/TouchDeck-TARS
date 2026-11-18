@@ -107,6 +107,18 @@ curl.exe -X POST "192.168.1.10:8003/debug/persona?style=calm&humor=35"
 curl.exe -X POST "192.168.1.10:8003/debug/persona?style=classic"
 ```
 
+Or say it. The gateway catches these before the LLM, the way it catches
+"that's all", answers with a fixed line and costs no tokens:
+
+| Say | Effect |
+|---|---|
+| "TARS, calm mode" / "quiet mode" / "tryb spokojny" / "tryb cichy" | `calm` |
+| "classic mode" / "normal mode" / "tryb klasyczny" / "tryb normalny" | `classic` |
+| "humour 30 percent" / "ustaw poczucie humoru na 30 procent" | humour dial only |
+
+The whole utterance has to be the command (name and "please" allowed), so
+"what is calm mode?" is still a question.
+
 Selecting a style resets the dials to its starting point; `classic` returns to
 the configured ones. Nothing is persisted -- a restart returns to
 `config.yaml`, so make a style permanent there. Measured once against classic:

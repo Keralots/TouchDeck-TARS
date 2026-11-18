@@ -32,7 +32,8 @@ You speak -> dual mics -> Wi-Fi -> VM -> AI -> Wi-Fi -> speaker.
       the same gateway as a plain xiaozhi client and shares the board's
       memory through `memory.aliases`; better mics and speaker than the 1.54"
 - [x] Persona styles: `classic` (original) and `calm` (terser, humour nearly
-      off), switched live with `/debug/persona` -- calm on trial
+      off), switched live by voice ("TARS, calm mode") or `/debug/persona`
+      -- calm on trial
 - [ ] Strip the Chinese fonts and emoji from the assets partition
 
 **Cost: 0 zł.** Hardware was on hand; Groq, Whisper and Piper are free.

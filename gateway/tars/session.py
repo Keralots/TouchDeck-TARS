@@ -23,7 +23,7 @@ from .homeassistant import READ_TOOLS, HomeAssistant
 from .mcp import McpClient, McpError
 from .memory import Memory
 from .opus import Decoder, Encoder
-from .persona import Persona, split_emotion
+from .persona import Persona, parse_persona_command, split_emotion
 from .router import ToolRouter
 from .providers import (
     ASRProvider,
@@ -424,6 +424,10 @@ class Session:
         if is_dismissal(text):
             await self._dismiss()
             return
+        command = parse_persona_command(text)
+        if command is not None:
+            await self._switch_persona(command)
+            return
         await self._memory.append(self._memory_id, "user", text)
 
         messages = [{"role": "system", "content": self._persona.system_prompt()}]
@@ -789,6 +793,37 @@ class Session:
             await asyncio.sleep(delay)
         await self.websocket.close()
 
+    async def _switch_persona(self, command: dict[str, object]) -> None:
+        """Apply a spoken "calm mode" / "humour 30%" and confirm it.
+
+        Same rules as /debug/persona: global to every device, not persisted,
+        and a restart returns to config.yaml. Kept out of the LLM and out of
+        memory -- the confirmation is fixed, and a switch is not conversation.
+        """
+        if "style" in command:
+            self._persona.set_style(str(command["style"]))
+        if "humor" in command:
+            self._persona.set_humor(int(command["humor"]))
+        log.info(
+            "[%s] persona switched by voice: style=%s humor=%d",
+            self.device_id, self._persona.style, self._persona.humor,
+        )
+        polish = self._language == "pl"
+        if "style" in command:
+            reply = _STYLE_REPLY["pl" if polish else "en"][self._persona.style]
+        else:
+            reply = (
+                f"Poczucie humoru {self._persona.humor} procent."
+                if polish
+                else f"Humour setting {self._persona.humor} percent."
+            )
+        await self._send(protocol.emotion(self.session_id, "confident"))
+        await self._send(protocol.tts_start(self.session_id))
+        try:
+            await self._speak(reply)
+        finally:
+            await self._send(protocol.tts_stop(self.session_id))
+
     async def audition(
         self, text: str, tts: TTSProvider | None, effects: VoiceEffects | None
     ) -> None:
@@ -941,6 +976,10 @@ _DISMISSAL_ONCE = (
 )
 _DISMISSAL = re.compile(rf"{_DISMISSAL_ONCE}(?: {_DISMISSAL_ONCE})?")
 _DISMISSAL_REPLY = "Standing by."
+_STYLE_REPLY = {
+    "en": {"calm": "Calm mode.", "classic": "Classic mode."},
+    "pl": {"calm": "Tryb spokojny.", "classic": "Tryb klasyczny."},
+}
 
 
 # First-person announcements of a change, the way the persona makes them while

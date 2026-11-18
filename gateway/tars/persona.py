@@ -234,10 +234,16 @@ def split_emotion(reply: str, default: str = "neutral") -> tuple[str, str]:
 # the word mode/style (or tryb/styl) next to it for the same reason.
 _PL_FOLD = str.maketrans("ąćęłńóśźż", "acelnoszz")
 _STYLE_WORDS = {
-    "calm": r"calm|calmer|come|quiet|quieter|spokojny|spokojniejszy|cichy|cichszy",
+    # Whisper on the TouchDeck, 2026-11-18: "calm mode" came back as "call
+    # mode". Nothing else is called that, so it is safe to accept.
+    "calm": r"calm|calmer|call|cam|come|kalm|quiet|quieter|spokojny|spokojniejszy|cichy|cichszy",
     "classic": r"classic|classical|normal|default|original|klasyczny|normalny|domyslny|zwykly",
 }
-_NAME = r"(?:(?:hey|ok|okay) )?(?:tars|tarz|tarts|stars|cars|tarsy)"
+# "TARS, calm mode" reached the gateway as "There's calm mode." on 2026-11-18.
+_NAME = (
+    r"(?:(?:hey|ok|okay) )?"
+    r"(?:tars|tarz|tarts|stars|cars|tarsy|tears|tours|dars|there s|theres|there is)"
+)
 _POLITE = r"(?:please|prosze)"
 _SWITCH = (
     r"(?:(?:switch|change|go|set|turn)(?: it)?(?: back)?(?: to| into)? |"

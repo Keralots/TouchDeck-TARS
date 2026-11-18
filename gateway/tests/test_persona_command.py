@@ -13,6 +13,10 @@ def test_style_switches_in_both_languages():
         ("Przełącz się na tryb klasyczny.", "classic"),
         ("Włącz tryb cichy.", "calm"),
         ("Hey TARS, classic style.", "classic"),
+        # Verbatim from the TouchDeck's ASR, 2026-11-18.
+        ("There's calm mode.", "calm"),
+        ("There's call mode.", "calm"),
+        ("There's classic mode.", "classic"),
     ):
         result = parse_persona_command(said)
         if style is None:

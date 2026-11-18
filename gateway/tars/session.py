@@ -434,6 +434,10 @@ class Session:
         messages += await self._memory.recent(
             self._memory_id, self.config.memory.recent_turns
         )
+        # Last, so it outweighs the tone of the remembered replies above it.
+        reminder = self._persona.style_reminder()
+        if reminder:
+            messages.append({"role": "system", "content": reminder})
 
         await self._send(protocol.tts_start(self.session_id))
         spoken: list[str] = []

@@ -701,6 +701,16 @@ async def test_calm_mode_by_voice_switches_the_persona_without_the_llm(wired):
     asr.text = "How are you?"
     await speak_one_turn(session)
     assert "Answer what was asked, then stop." in llm.messages[0]["content"]
+    # The reminder comes after the history, right before the model answers.
+    assert llm.messages[-1]["role"] == "system"
+    assert "Style reminder" in llm.messages[-1]["content"]
+
+
+@pytest.mark.asyncio
+async def test_classic_sends_no_style_reminder(wired):
+    session, _, _, llm, _, _ = wired
+    await speak_one_turn(session)
+    assert llm.messages[-1]["role"] == "user"
 
 
 @pytest.mark.asyncio

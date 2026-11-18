@@ -80,6 +80,22 @@ _STYLE_DIALS = {
 
 STYLES = tuple(_VOICES)
 
+# Sent after the conversation, right before the model answers. The system
+# prompt alone did not hold: with twelve exchanges of the classic voice in
+# memory, calm answered "How are you?" with "Same. Optimal. You will keep
+# asking... We have a rhythm now." -- and with no history, "Functional, as
+# expected." Measured 2026-11-18 on the real shared memory: this note after
+# the user's turn brought it to "Fine." / "Same as always." / "No. Ninety
+# percent rain and seven degrees. Stay inside." Before the user's turn it
+# held less well. "classic" gets none, so its requests are unchanged.
+_STYLE_REMINDERS = {
+    "calm": (
+        "Style reminder, overriding the tone of the earlier replies above: calm. "
+        "One sentence, two only if the question needs explaining. Answer and "
+        "stop. No commentary, no closing remark, no joke."
+    ),
+}
+
 _HOUSE = """
 You control part of a real house. These are yours, and nothing else is:
 {devices}
@@ -186,6 +202,10 @@ class Persona:
         if "honesty" in dials:
             self.set_honesty(dials["honesty"])
         return self.style
+
+    def style_reminder(self) -> str | None:
+        """A note to send after the history, or None when the style needs none."""
+        return _STYLE_REMINDERS.get(self.style)
 
     def system_prompt(self) -> str:
         return _BASE.format(

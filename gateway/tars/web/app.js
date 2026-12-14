@@ -322,7 +322,7 @@ async function homePage() {
     tables.replaceChildren(...Object.entries(TABLE_LABELS).map(([table, label]) => {
       const mine = rows.filter((r) => r.table === table);
       if (!mine.length) return "";
-      return el("div", {}, el("h3", {}, label),
+      return el("div", { class: "table-wrap" }, el("h3", {}, label),
         el("table", {},
           el("tr", {}, el("th", {}, "Name TARS uses"), el("th", {}, "Entity"), el("th", {}, "Description"),
             el("th", {}, "Also called (comma separated)"), el("th", {}, "Options"), el("th", {})),
@@ -376,7 +376,7 @@ async function homePage() {
     const taken = new Set(rows.map((r) => r.key).concat(Object.keys(climate)));
     let key = e.key, n = 2;
     while (taken.has(key)) key = `${e.key}_${n++}`;
-    const entry = { entity_id: e.entity_id, description: e.name };
+    const entry = { entity_id: e.entity_id, description: e.description || e.name };
     if (e.brightness) entry.brightness = true;
     if (e.color) entry.color = true;
     rows.push({ table: e.table, key, entry });

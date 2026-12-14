@@ -252,7 +252,7 @@ class HomeAssistant:
                 method, self.base_url + path, json=body
             ) as response:
                 if response.status >= 400:
-                    detail = (await response.text())[:200]
+                    detail = " ".join((await response.text()).split())[:200]
                     raise HomeAssistantError(f"{response.status}: {detail}")
                 return await (response.text() if text else response.json())
         except asyncio.TimeoutError as exc:

@@ -89,6 +89,17 @@ def slug(text: str) -> str:
     return key or "device"
 
 
+def suggest_description(domain: str, name: str, unit: str | None) -> str:
+    """A first description; the persona only knows a device by what this says."""
+    if domain == "weather":
+        return f"the weather now and the forecast ({name})"
+    if domain == "binary_sensor":
+        return f"whether {name} is on"
+    if domain == "sensor":
+        return f"{name}, in {unit}" if unit else name
+    return name
+
+
 def light_abilities(attributes: dict[str, Any]) -> tuple[bool, bool]:
     modes = set(attributes.get("supported_color_modes") or ())
     return bool(modes & _DIM_MODES), bool(modes & _COLOR_MODES)
@@ -452,10 +463,14 @@ class Admin:
             table = TABLE_FOR_DOMAIN[domain]
             attributes = state.get("attributes") or {}
             dim, color = light_abilities(attributes) if domain == "light" else (False, False)
+            name = str(attributes.get("friendly_name") or entity_id)
             entities.append(
                 {
                     "entity_id": entity_id,
-                    "name": attributes.get("friendly_name") or entity_id,
+                    "name": name,
+                    "description": suggest_description(
+                        domain, name, attributes.get("unit_of_measurement")
+                    ),
                     "table": table,
                     "state": state.get("state"),
                     "unit": attributes.get("unit_of_measurement"),

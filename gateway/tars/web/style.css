@@ -96,9 +96,10 @@ td input[type="text"] { width: 100%; min-width: 90px; }
 .turn { padding: 6px 0; border-bottom: 1px solid var(--line); }
 .turn .who { font-size: 12px; color: var(--ink-soft); }
 
-.list { max-height: 360px; overflow: auto; border: 1px solid var(--line); border-radius: var(--r); }
+.list { max-height: 360px; overflow-y: auto; overflow-x: hidden; border: 1px solid var(--line); border-radius: var(--r); }
 .list .item { display: flex; gap: 10px; align-items: center; padding: 6px 10px; border-bottom: 1px solid var(--line); }
-.list .item .grow { flex: 1; }
+.list .item .grow { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.table-wrap { overflow-x: auto; }
 
 #login { max-width: 360px; margin: 80px auto; }
 .hidden { display: none !important; }

@@ -360,5 +360,6 @@ async def test_entities_are_offered_in_the_right_table(gateway, monkeypatch):
         assert (found["light.bar"]["brightness"], found["light.bar"]["color"]) == (True, False)
         assert found["light.desk"]["key"] == "desk_lamp"
         assert found["cover.big"]["table"] == "covers"
+        assert found["cover.big"]["description"] == "Big blind"
     finally:
         await client.close()

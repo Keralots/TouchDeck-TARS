@@ -1,0 +1,179 @@
+# A full Home Assistant allowlist, as one real house uses it. Copy the
+# home_assistant block into your config.yaml, set enabled: true, and replace
+# the entity ids with your own (Developer tools > States in Home Assistant).
+
+# Home Assistant. TARS controls exactly what is listed here and nothing else.
+#
+# The allowlist is not a filter applied to the model's output -- it *generates*
+# the tool schema, so an entity that is absent has no name the model could say.
+# No entity_id ever reaches the prompt: the model says "desk_lamp", the gateway
+# knows which relay that is. Adding a device is four lines here, no code.
+#
+# Keys stay English because they are identifiers -- they appear in logs and in
+# the code. Polish goes in `aliases`, which is folded into the tool description.
+# The model maps "czas na film" onto cinema without help; it cannot infer that
+# a lamp is called "Stol" or a blind "Roleta Duza". Those are proper nouns.
+home_assistant:
+  enabled: true
+  base_url: http://homeassistant.local:8123
+  token: ${HA_TOKEN}
+  # Short on purpose. A lamp that has not answered in four seconds is not going
+  # to, and TARS waiting on it holds up the whole turn.
+  timeout: 4.0
+
+  switches:
+    cinema:
+      entity_id: input_boolean.cinema_mode
+      description: >-
+        Cinema mode. Turns on the projector, switches the amplifier to AUX and
+        drops the living room lights. Takes about 20 seconds to finish.
+      aliases: ["kino", "tryb kino", "kino mode", "czas na film", "film",
+                "seans", "movie time", "movie mode"]
+    standing_lamp:
+      entity_id: switch.living_room_wall_switch_left
+      description: The standing lamp in the living room.
+      aliases: ["lampa stojaca", "stojaca", "lampa w salonie"]
+    table_lamp:
+      entity_id: switch.living_room_wall_switch_right
+      description: The table lamp in the living room.
+      aliases: ["stol", "lampa przy stole", "lampa nad stolem"]
+    desk_lamp:
+      entity_id: switch.office_desk_lamp_relay
+      description: The desk lamp in the office. Plain "lampka" (any form) means this one.
+      aliases: ["lampka", "lampka na biurku", "lampa na biurku", "biurko"]
+    ceiling_light:
+      entity_id: switch.office_ceiling_switch
+      description: The ceiling light in the office.
+      aliases: ["sufitowka", "gorne swiatlo", "swiatlo w biurze",
+                "swiatlo pod sufitem", "zyrandol"]
+    led_bars:
+      entity_id: light.monitor_light_bars
+      description: >-
+        The white LED light bars on top of the office monitors that light the
+        desk. Dimmable, no colour.
+      aliases: ["bary", "led bary", "listwy", "listwy led", "listwy na monitorach",
+                "lampy na monitorach", "screenbar", "bar light", "lampy led"]
+      brightness: true
+    backlight:
+      # Group of the two monitor RGB strips.
+      entity_id: light.monitor_rgb_lights
+      description: The RGB backlight behind the office monitors.
+      aliases: ["podswietlenie", "podswietlenie monitorow", "rgb",
+                "swiatlo za monitorem", "pc backlight"]
+      brightness: true
+      color: true
+    pc_led_strip:
+      entity_id: light.office_pc_led_strip
+      description: The RGB LED strip inside the office PC case.
+      aliases: ["led w komputerze", "podswietlenie komputera", "pc led",
+                "ledy w obudowie"]
+      brightness: true
+      color: true
+    # WLED: the *_main entity is the master switch. The plain one is a
+    # segment, which reports "on" and takes a colour while the strip stays
+    # dark -- seen on real hardware. Main has brightness only, so no colour.
+    shelves:
+      entity_id: light.square_shelves_main
+      description: The square LED shelves (WLED).
+      aliases: ["polki", "polki led", "kwadratowe polki", "square shelves"]
+      brightness: true
+    everything_is_fine:
+      entity_id: light.led_sign_main
+      description: The LED light called "Everything Is Fine" (WLED).
+      aliases: ["everything is fine", "this is fine"]
+      brightness: true
+    radio:
+      # A helper, not the IR power button. The button toggles blind; this flag
+      # is kept in step by a power meter on the radio's plug, and its own
+      # automation presses the button only when the real state differs.
+      entity_id: input_boolean.radio_power
+      description: The radio and amplifier in the living room.
+      aliases: ["radyjko", "wzmacniacz", "amplituner", "radio w salonie"]
+
+  covers:
+    big_blind:
+      entity_id: cover.office_blind_large
+      description: The large roller blind in the office.
+      aliases: ["duza roleta", "roleta duza", "duza zaluzja"]
+    small_blind:
+      entity_id: cover.office_blind_small
+      description: The small roller blind in the office.
+      aliases: ["mala roleta", "roleta mala", "mala zaluzja"]
+    blinds:
+      # "Open the blinds" is the common form and it means both of them.
+      entity_ids:
+        - cover.office_blind_large
+        - cover.office_blind_small
+      description: Both office roller blinds together.
+      aliases: ["rolety", "zaluzje", "wszystkie rolety", "obie rolety"]
+
+  media:
+    speaker:
+      entity_id: media_player.living_room_amplifier
+      description: The POWERNODE EDGE amplifier and its speakers.
+      aliases: ["powernode", "glosniki", "glosnik"]
+      # The loudest TARS will set. A misheard "volume a hundred" should not
+      # be able to wake the neighbours.
+      max_volume: 0.7
+
+  vacuums:
+    vacuum:
+      # The vacuum entity directly, not input_boolean.cleaning: that flag only
+      # fires on a change and is often left "on" after the robot has docked.
+      entity_id: vacuum.robot_vacuum
+      battery: sensor.robot_vacuum_battery
+      description: The robot vacuum.
+      aliases: ["odkurzacz", "robot sprzatajacy", "odkurzacz automatyczny"]
+
+  # Read-only, one value each. Nothing here has a service TARS could call --
+  # the PC's power button is deliberately absent: a short press on a running
+  # PC sleeps or shuts it down.
+  sensors:
+    pc:
+      entity_id: binary_sensor.office_pc_running
+      description: whether the office PC is running
+      aliases: ["komputer", "komp", "pc", "my pc"]
+    office_power:
+      entity_id: sensor.office_socket_power
+      description: power drawn right now by the office socket (PC, monitors, desk)
+      aliases: ["pobor pradu", "pobor mocy w biurze", "ile pradu"]
+    office_energy_today:
+      entity_id: sensor.office_socket_energy_today
+      description: energy used by the office socket today
+      aliases: ["zuzycie pradu dzisiaj"]
+    # Read-only on purpose. The printers themselves stay outside the allowlist.
+    h2c_power:
+      entity_id: sensor.printer_h2c_power
+      description: power drawn right now by the H2C 3D printer
+    p1s_power:
+      entity_id: sensor.printer_p1s_power
+      description: power drawn right now by the P1S 3D printer
+    weather:
+      entity_id: weather.forecast_home
+      description: the weather at home now, and the forecast for today and tomorrow
+      aliases: ["pogoda", "prognoza", "prognoza pogody"]
+
+  # Read-only. Ambient sensors only -- the house also reports Zigbee chip
+  # temperatures, phone batteries and filament dryers, and none of those are
+  # what anyone means by "how warm is it".
+  climate:
+    living_room:
+      description: the living room
+      temperature: sensor.living_room_temperature
+      humidity: sensor.living_room_humidity
+      aliases: ["salon", "pokoj dzienny"]
+    bedroom:
+      description: the bedroom
+      temperature: sensor.bedroom_temperature
+      humidity: sensor.bedroom_humidity
+      aliases: ["sypialnia"]
+    office:
+      description: the office
+      temperature: sensor.office_temperature
+      humidity: sensor.office_humidity
+      aliases: ["biuro", "gabinet", "pracownia"]
+    outside:
+      description: outside, on the balcony
+      temperature: sensor.balcony_temperature
+      humidity: sensor.balcony_humidity
+      aliases: ["balkon", "na zewnatrz", "dwor", "na dworze"]

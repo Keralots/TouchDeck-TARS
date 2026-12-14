@@ -23,7 +23,7 @@ from .homeassistant import READ_TOOLS, HomeAssistant
 from .mcp import McpClient, McpError
 from .memory import Memory
 from .opus import Decoder, Encoder
-from .persona import Persona, split_emotion
+from .persona import Persona, parse_persona_command, split_emotion
 from .router import ToolRouter
 from .providers import (
     ASRProvider,
@@ -112,6 +112,7 @@ class Session:
     ) -> None:
         self.websocket = websocket
         self.device_id = device_id
+        self._memory_id = config.memory.memory_id(device_id)
         self.session_id = uuid.uuid4().hex
         self.config = config
 
@@ -153,6 +154,10 @@ class Session:
         self._last_request: str | None = None
         self._mcp = McpClient(self._send_mcp, label=device_id)
         self._setup_task: asyncio.Task[None] | None = None
+        # Set once "that's all" is heard. A turn-based board sends listen start
+        # as soon as the goodbye has played, which would otherwise cancel the
+        # reply task -- and the hang-up with it.
+        self._dismissing = False
 
     # ---------------------------------------------------------------- lifecycle
 
@@ -263,6 +268,9 @@ class Session:
 
     async def _on_listen(self, message: dict[str, Any]) -> None:
         state = message.get("state")
+        if self._dismissing:
+            log.debug("[%s] ignoring listen %s while hanging up", self.device_id, state)
+            return
         if state == "start":
             self._cancel_reply()
             self._utterance.clear()
@@ -416,12 +424,20 @@ class Session:
         if is_dismissal(text):
             await self._dismiss()
             return
-        await self._memory.append(self.device_id, "user", text)
+        command = parse_persona_command(text)
+        if command is not None:
+            await self._switch_persona(command)
+            return
+        await self._memory.append(self._memory_id, "user", text)
 
         messages = [{"role": "system", "content": self._persona.system_prompt()}]
         messages += await self._memory.recent(
-            self.device_id, self.config.memory.recent_turns
+            self._memory_id, self.config.memory.recent_turns
         )
+        # Last, so it outweighs the tone of the remembered replies above it.
+        reminder = self._persona.style_reminder()
+        if reminder:
+            messages.append({"role": "system", "content": reminder})
 
         await self._send(protocol.tts_start(self.session_id))
         spoken: list[str] = []
@@ -530,7 +546,7 @@ class Session:
             # the calls themselves; only the follow-up is left to record.
             remainder = " ".join(spoken[said_before_tools:]).strip()
             if remainder:
-                await self._memory.append(self.device_id, "assistant", remainder)
+                await self._memory.append(self._memory_id, "assistant", remainder)
             log.info(
                 "[%s] first audio %s, done %.2fs: %s",
                 self.device_id,
@@ -680,14 +696,14 @@ class Session:
             for call in calls
         ]
         await self._memory.append(
-            self.device_id,
+            self._memory_id,
             "assistant",
             " ".join(spoken[:said_before_tools]).strip(),
             tool_calls=wire_calls,
         )
         for call, result in zip(calls, results):
             await self._memory.append(
-                self.device_id, "tool", result["content"], tool_call_id=call.id
+                self._memory_id, "tool", result["content"], tool_call_id=call.id
             )
 
         failed = any(
@@ -769,6 +785,7 @@ class Session:
         of the daily token budget, nor worth remembering.
         """
         log.info("[%s] dismissed; closing the audio channel", self.device_id)
+        self._dismissing = True
         await self._send(protocol.tts_start(self.session_id))
         try:
             await self._speak(_DISMISSAL_REPLY)
@@ -779,6 +796,37 @@ class Session:
         if delay > 0:
             await asyncio.sleep(delay)
         await self.websocket.close()
+
+    async def _switch_persona(self, command: dict[str, object]) -> None:
+        """Apply a spoken "calm mode" / "humour 30%" and confirm it.
+
+        Same rules as /debug/persona: global to every device, not persisted,
+        and a restart returns to config.yaml. Kept out of the LLM and out of
+        memory -- the confirmation is fixed, and a switch is not conversation.
+        """
+        if "style" in command:
+            self._persona.set_style(str(command["style"]))
+        if "humor" in command:
+            self._persona.set_humor(int(command["humor"]))
+        log.info(
+            "[%s] persona switched by voice: style=%s humor=%d",
+            self.device_id, self._persona.style, self._persona.humor,
+        )
+        polish = self._language == "pl"
+        if "style" in command:
+            reply = _STYLE_REPLY["pl" if polish else "en"][self._persona.style]
+        else:
+            reply = (
+                f"Poczucie humoru {self._persona.humor} procent."
+                if polish
+                else f"Humour setting {self._persona.humor} percent."
+            )
+        await self._send(protocol.emotion(self.session_id, "confident"))
+        await self._send(protocol.tts_start(self.session_id))
+        try:
+            await self._speak(reply)
+        finally:
+            await self._send(protocol.tts_stop(self.session_id))
 
     async def audition(
         self, text: str, tts: TTSProvider | None, effects: VoiceEffects | None
@@ -932,6 +980,10 @@ _DISMISSAL_ONCE = (
 )
 _DISMISSAL = re.compile(rf"{_DISMISSAL_ONCE}(?: {_DISMISSAL_ONCE})?")
 _DISMISSAL_REPLY = "Standing by."
+_STYLE_REPLY = {
+    "en": {"calm": "Calm mode.", "classic": "Classic mode."},
+    "pl": {"calm": "Tryb spokojny.", "classic": "Tryb klasyczny."},
+}
 
 
 # First-person announcements of a change, the way the persona makes them while

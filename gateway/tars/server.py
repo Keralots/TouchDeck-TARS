@@ -26,7 +26,7 @@ from .config import Config
 from .homeassistant import build as build_home
 from .memory import Memory
 from .router import build as build_router
-from .persona import Persona
+from .persona import STYLES, Persona
 from .providers import TTSProvider, build_asr, build_llm, build_tts
 from .providers.tts_piper import PiperTTS
 from .session import Session
@@ -46,6 +46,9 @@ class Gateway:
             honesty=config.persona.honesty,
             language=config.persona.language,
         )
+        # Built with the configured dials first, so "classic" can return to
+        # them after a live switch, then moved to the configured style.
+        self.persona.set_style(config.persona.style)
         self.memory = Memory(config.resolve(config.memory.path))
         self.asr = build_asr(config.asr)
         self.llm = build_llm(config.llm)
@@ -83,7 +86,10 @@ class Gateway:
         device_id = headers.get("Device-Id") or headers.get("device-id") or "unknown"
         client_id = headers.get("Client-Id") or headers.get("client-id") or ""
 
-        log.info("device connected: %s (client %s)", device_id, client_id or "-")
+        log.info(
+            "device connected: %s (client %s), persona style=%s humor=%d",
+            device_id, client_id or "-", self.persona.style, self.persona.humor,
+        )
         session = Session(
             websocket,
             device_id=device_id,
@@ -277,7 +283,51 @@ class Gateway:
                     "name": self.persona.name,
                     "humor": self.persona.humor,
                     "honesty": self.persona.honesty,
+                    "style": self.persona.style,
                 },
+            }
+        )
+
+    async def _handle_persona(self, request: web.Request) -> web.Response:
+        """Read or switch the persona live, for trying a style on real turns.
+
+        POST body: {"style": ..., "humor": ..., "honesty": ...}, all optional,
+        or the same keys as query parameters (?style=calm&humor=30) -- which
+        survive Windows PowerShell, whose native-command quoting strips the
+        quotes out of a JSON body. Query keys win over body keys.
+        A style resets the dials to its starting point; dials given alongside
+        it are applied after. Takes effect on the next turn of every device.
+        Nothing is persisted: a restart returns to config.yaml.
+        """
+        if request.method == "POST":
+            try:
+                body = await request.json() if request.can_read_body else {}
+                if not isinstance(body, dict):
+                    raise TypeError("body must be a JSON object")
+                body = {**body, **request.query}
+                if "humor" in body:
+                    body["humor"] = int(body["humor"])
+                if "honesty" in body:
+                    body["honesty"] = int(body["honesty"])
+                if "style" in body:
+                    self.persona.set_style(str(body["style"]))
+                if "humor" in body:
+                    self.persona.set_humor(body["humor"])
+                if "honesty" in body:
+                    self.persona.set_honesty(body["honesty"])
+            except (ValueError, TypeError, AttributeError) as exc:
+                return web.json_response({"error": f"bad request: {exc}"}, status=400)
+            log.info(
+                "persona switched: style=%s humor=%d honesty=%d",
+                self.persona.style, self.persona.humor, self.persona.honesty,
+            )
+        return web.json_response(
+            {
+                "style": self.persona.style,
+                "humor": self.persona.humor,
+                "honesty": self.persona.honesty,
+                "styles": list(STYLES),
+                "configured": self.config.persona.style,
             }
         )
 
@@ -295,6 +345,8 @@ class Gateway:
         app.router.add_post("/debug/snapshot", self._handle_snapshot_trigger)
         app.router.add_post("/debug/say", self._handle_say)
         app.router.add_get("/health", self._handle_health)
+        app.router.add_get("/debug/persona", self._handle_persona)
+        app.router.add_post("/debug/persona", self._handle_persona)
 
         runner = web.AppRunner(app)
         await runner.setup()

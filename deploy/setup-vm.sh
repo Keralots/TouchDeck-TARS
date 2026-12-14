@@ -19,7 +19,7 @@ sudo systemctl enable --now qemu-guest-agent
 
 if [[ ! -d "$REPO_DIR" ]]; then
   echo "==> expected the repo at $REPO_DIR" >&2
-  echo "    copy it over first:  rsync -a ./ tars@192.168.1.10:~/TARS/" >&2
+  echo "    copy it over first:  rsync -a ./ tars@<vm-ip>:~/TARS/" >&2
   exit 1
 fi
 

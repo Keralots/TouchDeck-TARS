@@ -17,3 +17,10 @@ dependencies.lock
 firmware/backup/
 firmware/dist/
 firmware/build/
+
+# Real network, device and Home Assistant values; the repo carries examples.
+private/
+
+# docker compose: runtime state and a local config next to the compose file.
+/data/
+/config.yaml

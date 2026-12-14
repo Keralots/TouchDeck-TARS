@@ -71,6 +71,8 @@ class PersonaConfig:
     humor: int = 75
     honesty: int = 90
     language: str = "en"
+    # "classic" is the original voice; "calm" is terser with humour nearly off.
+    style: str = "classic"
 
 
 @dataclass
@@ -110,6 +112,16 @@ class DeviceConfig:
 class MemoryConfig:
     path: str = "data/tars.db"
     recent_turns: int = 12
+    # Device-Id -> the Device-Id whose memory it shares, so a second terminal
+    # carries on the same conversation. Matched case-insensitively.
+    aliases: dict[str, str] = field(default_factory=dict)
+
+    def memory_id(self, device_id: str) -> str:
+        wanted = device_id.lower()
+        for alias, target in self.aliases.items():
+            if alias.lower() == wanted:
+                return target
+        return device_id
 
 
 @dataclass

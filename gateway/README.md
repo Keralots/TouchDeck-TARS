@@ -1,7 +1,8 @@
 # tars-gateway
 
-The brain. An asyncio server that speaks the XiaoZhi WebSocket protocol, so the
-stock `78/xiaozhi-esp32` firmware talks to it without modification.
+The brain. An asyncio server that speaks the XiaoZhi WebSocket protocol, so
+TouchDeck's AI agent and the stock `78/xiaozhi-esp32` firmware both talk to it
+without modification.
 
 ## What a turn looks like
 
@@ -20,8 +21,8 @@ nothing else, is what makes it feel live.
 ## Requirements
 
 - Python 3.11+
-- `libopus0` — the Opus binding is ctypes against the system library
-- `ffmpeg` — transcoding and the voice colouring
+- `libopus0` - the Opus binding is ctypes against the system library
+- `ffmpeg` - transcoding and the voice colouring
 
 ```bash
 sudo apt install libopus0 ffmpeg
@@ -29,14 +30,28 @@ sudo apt install libopus0 ffmpeg
 
 ## Run
 
+With Docker, `docker compose up -d` from the repo root is all of it; see the
+root README. Without Docker:
+
 ```bash
-python -m venv .venv && ./.venv/bin/pip install -e ".[dev]"
+python -m venv .venv && ./.venv/bin/pip install -e ".[dev,tts-local]"
 cp config.example.yaml config.yaml   # then edit it
+export GROQ_API_KEY=... TARS_AUTH_TOKEN=   # empty token disables auth
 ./.venv/bin/python -m tars --config config.yaml --log-level DEBUG
 ```
 
-Two ports open: the WebSocket on 8000 and an HTTP endpoint on 8003 serving
-`/xiaozhi/ota/` (what points the device at us) and `/health`.
+Two ports open: the WebSocket on 8000 and an HTTP endpoint on 8003 serving:
+
+| Path | What |
+|---|---|
+| `/xiaozhi/ota/` | what points the device at us (WebSocket URL + auth token) |
+| `GET /health` | connected devices and the live persona |
+| `GET/POST /debug/persona` | read or switch persona style and dials live |
+| `POST /debug/say` | play a line on a board with trial voice settings |
+| `POST /debug/snapshot` | make the board photograph its own screen |
+
+Everything under `/debug/` is unauthenticated and changes nothing on disk;
+keep port 8003 on the LAN.
 
 ## Test without hardware
 
@@ -55,20 +70,69 @@ The suite stubs ASR/LLM/TTS and the codec, so it needs no keys and no libopus.
 
 ## Configuration notes
 
-**`server.auth_token`** — the device sends it as `Authorization: Bearer`. Null
+**`server.auth_token`** - the device sends it as `Authorization: Bearer`. Null
 disables the check, which is only acceptable on a trusted LAN. The gateway logs
 a warning when it starts that way.
 
-**`server.public_host`** — baked into the WebSocket URL handed to the device by
+**`server.public_host`** - baked into the WebSocket URL handed to the device by
 the OTA endpoint, so it must be the address the *device* can reach.
 
-**`tts.effects`** — `pitch_scale` below 1 lowers pitch and shifts formants down
+**`tts.effects`** - `pitch_scale` below 1 lowers pitch and shifts formants down
 with it, which is what reads as a larger body rather than a slowed-down human.
 The tempo is corrected back so speech rate is unchanged. Start at 0.93 and tune
 by ear; below about 0.85 it stops sounding like a person.
 
-**`persona.humor` / `persona.honesty`** — rewrite the system prompt rather than
+**`persona.humor` / `persona.honesty`** - rewrite the system prompt rather than
 selecting between prompts, so the voice stays continuous across the range.
+
+**`persona.style`** - the one thing that *does* select a different block: the
+dials could not make TARS less chatty, because the closing quips and remarks
+about the user came from the voice text, not the humour number.
+
+| Style | Voice |
+|---|---|
+| `classic` | the original, unchanged; dials from config (75 / 90) |
+| `calm` | answers and stops, one sentence by default, no closing quips or sarcasm; starts at humour 20 |
+
+Try one live, on every device from the next turn, without a restart:
+
+```bash
+curl -X POST <vm-ip>:8003/debug/persona -d '{"style": "calm"}'
+curl -X POST <vm-ip>:8003/debug/persona -d '{"style": "calm", "humor": 35}'
+curl -X POST <vm-ip>:8003/debug/persona -d '{"style": "classic"}'
+```
+
+The same keys work as query parameters, which is the form to use from Windows
+PowerShell 5.1 -- it strips the quotes out of a JSON argument to `curl.exe`,
+and the gateway answers "Expecting property name enclosed in double quotes":
+
+```powershell
+curl.exe -X POST "<vm-ip>:8003/debug/persona?style=calm"
+curl.exe -X POST "<vm-ip>:8003/debug/persona?style=calm&humor=35"
+curl.exe -X POST "<vm-ip>:8003/debug/persona?style=classic"
+```
+
+Or say it. The gateway catches these before the LLM, the way it catches
+"that's all", answers with a fixed line and costs no tokens:
+
+| Say | Effect |
+|---|---|
+| "TARS, calm mode" / "quiet mode" / "tryb spokojny" / "tryb cichy" | `calm` |
+| "classic mode" / "normal mode" / "tryb klasyczny" / "tryb normalny" | `classic` |
+| "humour 30 percent" / "ustaw poczucie humoru na 30 procent" | humour dial only |
+
+The whole utterance has to be the command (name and "please" allowed), so
+"what is calm mode?" is still a question.
+
+Selecting a style resets the dials to its starting point; `classic` returns to
+the configured ones. Nothing is persisted -- a restart returns to
+`config.yaml`, so make a style permanent there. Measured once against classic:
+calm cut small talk to a clause, but explained things in longer, flatter
+sentences rather than shorter ones.
+
+**`memory.aliases`** - a second terminal sharing another's conversation. Maps
+its Device-Id (MAC) to the one whose memory it uses; the TouchDeck 7B runs this
+way against the TARS board. Persona and its style are global, not per device.
 
 ## Swapping the talking model
 
@@ -79,7 +143,7 @@ the active one, uncomment the other, then restart:
 sudo systemctl restart tars-gateway
 ```
 
-Check which one took effect — the log line names it, and so does:
+Check which one took effect - the log line names it, and so does:
 
 ```bash
 cd ~/TARS/gateway && .venv/bin/python -c "from tars.config import Config; c=Config.load('config.yaml'); print(c.llm.require('model'))"
@@ -98,7 +162,7 @@ state still switches the lamp; TARS just says he cannot speak.
 **Gemini is not the fallback it looks like.** Measured 2026-09-21 on a
 three-word prompt: 14.5 s, 12.2 s, then a 503 after 76.9 s. Worse than the
 latency, `reasoning_effort: none` does not stop it thinking on
-`gemini-3.6-flash` — it returned `finish_reason: length` with
+`gemini-3.6-flash` - it returned `finish_reason: length` with
 `completion_tokens: 0`, having spent the entire budget before saying anything.
 The block stays in the config as a documented dead end.
 
@@ -119,8 +183,9 @@ branch in `tars/providers/__init__.py`.
 
 `home_assistant:` is an allowlist, and it *generates* the tool schema rather
 than filtering what the model produces: an entity that is not listed has no
-name the model could say. No `entity_id` reaches a prompt. See the block in
-`config.example.yaml` for the shape, and add a device in four lines.
+name the model could say. No `entity_id` reaches a prompt. It is off by
+default; `examples/home-assistant.yaml` is a complete allowlist to copy from,
+and a device takes four lines.
 
 The tables, each with its own tool: `switches` (on/off; add `brightness: true`
 and `color: true` to a light and it is also offered to `set_light`), `covers`,

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Create the tars-ai VM. Run this ON THE PROXMOX NODE (192.168.1.2).
+# Create the tars-ai VM. Run this ON THE PROXMOX NODE.
 #
 # Kept in the repo so the VM can be rebuilt from scratch without archaeology.
 set -euo pipefail
@@ -11,8 +11,8 @@ BRIDGE="${BRIDGE:-vmbr0}"
 CORES="${CORES:-6}"          # ASR on CPU wants cores more than it wants RAM
 MEMORY="${MEMORY:-8192}"
 DISK="${DISK:-48G}"
-IP="${IP:-192.168.1.10/24}"
-GATEWAY="${GATEWAY:-192.168.1.1}"
+IP="${IP:?set IP, e.g. 192.168.1.10/24}"
+GATEWAY="${GATEWAY:?set GATEWAY, e.g. 192.168.1.1}"
 SSHKEY="${SSHKEY:-/root/tars.pub}"
 CIUSER="${CIUSER:-tars}"
 

@@ -1,0 +1,15 @@
+services:
+  tars:
+    build: ./gateway
+    image: tars-gateway
+    restart: unless-stopped
+    env_file: .env
+    ports:
+      - "8000:8000"   # WebSocket, what the device connects to
+      - "8003:8003"   # OTA, health and /debug endpoints; keep it on the LAN
+    volumes:
+      # Conversation memory and downloaded Piper voices.
+      - ./data:/app/data
+      # Your own settings (Home Assistant, voices, persona). Copy
+      # gateway/config.example.yaml to ./config.yaml first, then uncomment.
+      # - ./config.yaml:/app/config.yaml:ro

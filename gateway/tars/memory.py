@@ -139,8 +139,40 @@ class Memory:
         self._connection.commit()
         return cursor.rowcount
 
+    async def devices(self) -> list[dict[str, Any]]:
+        """Every memory id with its row count and last write, newest first."""
+        async with self._lock:
+            rows = await asyncio.to_thread(
+                lambda: self._connection.execute(
+                    "SELECT device_id, COUNT(*), MAX(created_at) FROM turns "
+                    "GROUP BY device_id ORDER BY MAX(created_at) DESC"
+                ).fetchall()
+            )
+        return [
+            {"device_id": d, "rows": n, "last": _unix(last)} for d, n, last in rows
+        ]
+
+    async def transcript(self, device_id: str, limit: int) -> list[dict[str, Any]]:
+        """The last ``limit`` rows as stored, oldest first, for reading."""
+        async with self._lock:
+            rows = await asyncio.to_thread(
+                lambda: self._connection.execute(
+                    "SELECT role, content, created_at, tool_json FROM turns "
+                    "WHERE device_id = ? ORDER BY id DESC LIMIT ?",
+                    (device_id, limit),
+                ).fetchall()
+            )
+        return [
+            {"role": role, "content": content, "time": _unix(at), "tool": bool(tool)}
+            for role, content, at, tool in reversed(rows)
+        ]
+
     def close(self) -> None:
         self._connection.close()
+
+
+def _unix(julian_day: float | None) -> float | None:
+    return None if julian_day is None else (julian_day - 2440587.5) * 86400.0
 
 
 def _rebuild(rows: list[tuple[str, str, str | None]]) -> list[dict[str, Any]]:

@@ -27,11 +27,11 @@ echo "==> python environment"
 cd "$REPO_DIR/gateway"
 python3 -m venv .venv
 ./.venv/bin/pip install --quiet --upgrade pip
-./.venv/bin/pip install --quiet -e ".[dev]"
+./.venv/bin/pip install --quiet -e ".[dev,tts-local]"
 
 # systemd sets up the mount namespace before the process runs, so ReadWritePaths
 # targets must already exist or the unit dies with status 226/NAMESPACE.
-mkdir -p data
+mkdir -p data "$HOME/.cache" "$HOME/piper-voices"
 
 if [[ ! -f config.yaml ]]; then
   cp config.example.yaml config.yaml
@@ -53,7 +53,7 @@ ffmpeg -hide_banner -version | head -1
 
 echo "==> installing the service"
 sudo cp "$REPO_DIR/deploy/tars-gateway.service" /etc/systemd/system/
-sudo sed -i "s|__REPO_DIR__|$REPO_DIR|g; s|__USER__|$USER|g" \
+sudo sed -i "s|__REPO_DIR__|$REPO_DIR|g; s|__USER__|$USER|g; s|__HOME__|$HOME|g" \
   /etc/systemd/system/tars-gateway.service
 sudo systemctl daemon-reload
 
@@ -62,8 +62,10 @@ cat <<EOF
 Done. Next:
 
   1. Edit $REPO_DIR/gateway/config.yaml
-  2. Put secrets in /etc/tars-gateway.env, for example:
-       GEMINI_API_KEY=...
+  2. Put secrets in /etc/tars-gateway.env:
+       GROQ_API_KEY=...
+       TARS_AUTH_TOKEN=...   # empty disables auth
+       HA_TOKEN=...          # only with home_assistant enabled
      then:  sudo chmod 600 /etc/tars-gateway.env
   3. sudo systemctl enable --now tars-gateway
   4. journalctl -u tars-gateway -f

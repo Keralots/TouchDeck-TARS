@@ -1,7 +1,8 @@
 # tars-gateway
 
-The brain. An asyncio server that speaks the XiaoZhi WebSocket protocol, so the
-stock `78/xiaozhi-esp32` firmware talks to it without modification.
+The brain. An asyncio server that speaks the XiaoZhi WebSocket protocol, so
+TouchDeck's AI agent and the stock `78/xiaozhi-esp32` firmware both talk to it
+without modification.
 
 ## What a turn looks like
 
@@ -29,9 +30,13 @@ sudo apt install libopus0 ffmpeg
 
 ## Run
 
+With Docker, `docker compose up -d` from the repo root is all of it; see the
+root README. Without Docker:
+
 ```bash
-python -m venv .venv && ./.venv/bin/pip install -e ".[dev]"
+python -m venv .venv && ./.venv/bin/pip install -e ".[dev,tts-local]"
 cp config.example.yaml config.yaml   # then edit it
+export GROQ_API_KEY=... TARS_AUTH_TOKEN=   # empty token disables auth
 ./.venv/bin/python -m tars --config config.yaml --log-level DEBUG
 ```
 
@@ -178,8 +183,9 @@ branch in `tars/providers/__init__.py`.
 
 `home_assistant:` is an allowlist, and it *generates* the tool schema rather
 than filtering what the model produces: an entity that is not listed has no
-name the model could say. No `entity_id` reaches a prompt. See the block in
-`config.example.yaml` for the shape, and add a device in four lines.
+name the model could say. No `entity_id` reaches a prompt. It is off by
+default; `examples/home-assistant.yaml` is a complete allowlist to copy from,
+and a device takes four lines.
 
 The tables, each with its own tool: `switches` (on/off; add `brightness: true`
 and `color: true` to a light and it is also offered to `set_light`), `covers`,

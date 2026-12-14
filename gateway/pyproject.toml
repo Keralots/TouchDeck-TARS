@@ -1,7 +1,7 @@
 [project]
 name = "tars-gateway"
 version = "0.1.0"
-description = "Voice-AI brain for the GPTARS robot"
+description = "TARS voice brain for TouchDeck displays"
 requires-python = ">=3.11"
 dependencies = [
     "websockets>=14.0",

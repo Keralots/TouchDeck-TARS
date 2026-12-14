@@ -1,4 +1,4 @@
-# GPTARS
+# TouchDeck-TARS
 
 A voice brain with the personality of TARS from Interstellar. Tap a tile on a
 [TouchDeck](https://github.com/Keralots/TouchDeck) display, ask something, and
@@ -43,8 +43,8 @@ own guide describes.
 **2. Run the gateway** on a machine on the same network:
 
 ```bash
-git clone https://github.com/Keralots/GPTARS.git
-cd GPTARS
+git clone https://github.com/Keralots/TouchDeck-TARS.git
+cd TouchDeck-TARS
 cp .env.example .env     # put your Groq key in GROQ_API_KEY
 docker compose up -d
 curl http://localhost:8003/health
@@ -69,8 +69,9 @@ Then add a tile with **+ Add AI agent**, tap it and talk.
 - **A VM without Docker.** On the Proxmox node,
   `IP=192.168.1.10/24 GATEWAY=192.168.1.1 SSHKEY=/root/your-key.pub ./deploy/vm-create.sh`
   creates an Ubuntu 24.04 cloud-init VM (check `VMID`, `STORAGE` and `BRIDGE`
-  at the top of the script). Inside the VM, clone this repo to `~/TARS` and run
-  `./deploy/setup-vm.sh`: it installs the gateway as the `tars-gateway`
+  at the top of the script). Inside the VM,
+  `git clone https://github.com/Keralots/TouchDeck-TARS.git ~/TARS` and run
+  `~/TARS/deploy/setup-vm.sh`: it installs the gateway as the `tars-gateway`
   systemd service and prints the remaining steps.
 
 ## Make it yours

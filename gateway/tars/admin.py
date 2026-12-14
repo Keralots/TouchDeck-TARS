@@ -440,18 +440,16 @@ class Admin:
         except (ValueError, TypeError) as exc:
             return web.json_response({"error": str(exc)}, status=400)
         try:
-            states = await home._request("GET", "/api/states")
+            states = await home.list_states(TABLE_FOR_DOMAIN)
         except Exception as exc:
             return web.json_response({"error": f"no answer: {exc}"}, status=502)
         finally:
             await home.aclose()
         entities = []
-        for state in states or []:
+        for state in states:
             entity_id = str(state.get("entity_id", ""))
             domain = entity_id.split(".", 1)[0]
-            table = TABLE_FOR_DOMAIN.get(domain)
-            if table is None:
-                continue
+            table = TABLE_FOR_DOMAIN[domain]
             attributes = state.get("attributes") or {}
             dim, color = light_abilities(attributes) if domain == "light" else (False, False)
             entities.append(

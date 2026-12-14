@@ -82,6 +82,11 @@ $("logout").addEventListener("click", async () => {
 for (const b of document.querySelectorAll("#nav button")) {
   b.addEventListener("click", () => show(b.dataset.page));
 }
+// Back, forward and typed #page addresses switch pages too.
+window.addEventListener("hashchange", () => {
+  const name = location.hash.slice(1);
+  if (name !== current && !$("top").classList.contains("hidden")) show(name);
+});
 
 function start() {
   $("login").classList.add("hidden");

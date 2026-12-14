@@ -21,13 +21,25 @@ and the dishwasher are unreachable by construction, not by good manners.
 from __future__ import annotations
 
 import asyncio
+import json
 import logging
 from dataclasses import dataclass, field
-from typing import Any
+from typing import Any, Iterable
 
 import aiohttp
 
 log = logging.getLogger(__name__)
+
+# Only the fields the settings panel's picker shows, rendered by Home Assistant.
+_STATES_TEMPLATE = """\
+{%- set ns = namespace(out=[]) -%}
+{%- for s in states if s.domain in DOMAINS -%}
+{%- set ns.out = ns.out + [{"entity_id": s.entity_id, "state": s.state | string,
+  "attributes": {"friendly_name": s.attributes.friendly_name | default(none),
+  "unit_of_measurement": s.attributes.unit_of_measurement | default(none),
+  "supported_color_modes": s.attributes.supported_color_modes | default([]) | list}}] -%}
+{%- endfor -%}
+{{ ns.out | tojson }}"""
 
 # Services we are willing to call, by entity domain. A cover cannot be "turned
 # on" and a switch cannot be "opened"; keeping the map explicit means a bad
@@ -231,7 +243,9 @@ class HomeAssistant:
             )
         return self._session
 
-    async def _request(self, method: str, path: str, body: Any = None) -> Any:
+    async def _request(
+        self, method: str, path: str, body: Any = None, *, text: bool = False
+    ) -> Any:
         session = await self._http()
         try:
             async with session.request(
@@ -240,7 +254,7 @@ class HomeAssistant:
                 if response.status >= 400:
                     detail = (await response.text())[:200]
                     raise HomeAssistantError(f"{response.status}: {detail}")
-                return await response.json()
+                return await (response.text() if text else response.json())
         except asyncio.TimeoutError as exc:
             raise HomeAssistantError("timed out") from exc
         except aiohttp.ClientError as exc:
@@ -255,6 +269,26 @@ class HomeAssistant:
             f"/api/services/{domain}/{name}",
             {"entity_id": entity_id, **(data or {})},
         )
+
+    async def list_states(self, domains: Iterable[str]) -> list[dict[str, Any]]:
+        """Every state in these domains, for the settings panel's picker.
+
+        /api/states is one JSON document, so one entity whose attributes Home
+        Assistant cannot serialise turns the whole answer into a 500 (seen on a
+        real house). The template API then renders just the fields needed.
+        """
+        wanted = sorted(set(domains))
+        try:
+            states = await self._request("GET", "/api/states")
+        except HomeAssistantError as exc:
+            log.warning("GET /api/states failed (%s); reading states through a template", exc)
+            template = _STATES_TEMPLATE.replace("DOMAINS", json.dumps(wanted))
+            rendered = await self._request("POST", "/api/template", {"template": template}, text=True)
+            states = json.loads(rendered)
+        return [
+            s for s in states or []
+            if str(s.get("entity_id", "")).split(".", 1)[0] in wanted
+        ]
 
     async def _forecast(self, entity_id: str) -> list[dict[str, Any]]:
         """Daily forecast. Weather entities stopped carrying it as an attribute;

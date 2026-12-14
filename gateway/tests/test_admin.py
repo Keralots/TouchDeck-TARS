@@ -338,13 +338,13 @@ async def test_broken_saved_settings_fall_back_to_config_yaml(tmp_path, env):
 
 async def test_entities_are_offered_in_the_right_table(gateway, monkeypatch):
     class FakeClient:
-        async def _request(self, method, path, body=None):
+        async def list_states(self, domains):
+            assert "light" in domains and "automation" not in domains
             return [
                 {"entity_id": "light.desk", "attributes": {"friendly_name": "Desk Lamp",
                                                            "supported_color_modes": ["hs"]}},
                 {"entity_id": "light.bar", "attributes": {"supported_color_modes": ["brightness"]}},
                 {"entity_id": "cover.big", "attributes": {"friendly_name": "Big blind"}},
-                {"entity_id": "automation.night", "attributes": {}},
             ]
 
         async def aclose(self):

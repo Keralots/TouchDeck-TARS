@@ -76,11 +76,29 @@ Then add a tile with **+ Add AI agent**, tap it and talk.
 
 ## Make it yours
 
-Copy `gateway/config.example.yaml` to `./config.yaml`, uncomment the
+### Settings panel
+
+Set `TARS_ADMIN_PASSWORD` in `.env`, restart, and open
+`http://<gateway-ip>:8003/admin/`. From there you can:
+
+- see which devices are connected, which models run, and recent errors;
+- change TARS's style, humour, honesty and language, and hear the voice;
+- pick the Home Assistant devices TARS may control from your own entity list,
+  with the names he should answer to (needs `HA_TOKEN` in `.env`);
+- read or forget what he remembers, and let two devices share one memory.
+
+What the panel saves goes to `data/settings.json` and wins over
+`config.yaml`; each page can reset back to it. The panel runs over plain HTTP:
+keep port 8003 on your LAN, or put it behind a reverse proxy with HTTPS
+before reaching it from outside.
+
+### Config file
+
+For everything else, copy `gateway/config.example.yaml` to `./config.yaml`, uncomment the
 `config.yaml` line in `docker-compose.yml` and restart. From there:
 
-- **Home Assistant:** set `HA_TOKEN` in `.env` and build an allowlist from
-  [`gateway/examples/home-assistant.yaml`](gateway/examples/home-assistant.yaml).
+- **Home Assistant by hand:** set `HA_TOKEN` in `.env` and build an allowlist
+  from [`gateway/examples/home-assistant.yaml`](gateway/examples/home-assistant.yaml).
 - **Voice, persona, models, memory:** every option is explained in
   [`gateway/README.md`](gateway/README.md).
 

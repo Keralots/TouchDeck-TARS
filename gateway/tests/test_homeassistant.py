@@ -490,3 +490,17 @@ def test_the_longest_alias_wins_and_a_tie_names_nothing():
     assert home.mentioned("Zgaś lampę w salonie") is None  # "lampę" is not "lampa"
     assert home.mentioned("lampa w salonie off") == "a"
     assert home.mentioned("lampa") is None
+
+
+async def test_the_picker_reads_states_through_a_template_when_api_states_fails():
+    class BrokenStates(HomeAssistant):
+        async def _request(self, method, path, body=None, *, text=False):
+            if path == "/api/states":
+                raise HomeAssistantError("500: Internal Server Error")
+            assert path == "/api/template" and text
+            assert '["cover", "light"]' in body["template"]
+            return '[{"entity_id": "light.desk", "state": "on", "attributes": {}}]'
+
+    home = BrokenStates(base_url="http://ha.invalid", token="t")
+    states = await home.list_states(["light", "cover", "light"])
+    assert [s["entity_id"] for s in states] == ["light.desk"]

@@ -11,8 +11,9 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import os
 import time
-from dataclasses import asdict
+from dataclasses import asdict, replace
 from datetime import datetime, timedelta
 from http import HTTPStatus
 from pathlib import Path
@@ -21,6 +22,7 @@ from typing import Any
 from aiohttp import web
 from websockets.asyncio.server import ServerConnection, serve
 
+from .admin import Admin
 from .audio import VoiceEffects
 from .config import Config
 from .homeassistant import build as build_home
@@ -30,6 +32,7 @@ from .persona import STYLES, Persona
 from .providers import TTSProvider, build_asr, build_llm, build_tts
 from .providers.tts_piper import PiperTTS
 from .session import Session
+from .settings import Settings, apply_persona, apply_startup, effective_home
 
 log = logging.getLogger(__name__)
 
@@ -40,6 +43,11 @@ OTA_PATH = "/xiaozhi/ota/"
 class Gateway:
     def __init__(self, config: Config) -> None:
         self.config = config
+        # What config.yaml said, for "reset" in the settings panel.
+        self.configured_persona = replace(config.persona)
+        self.configured_home = dict(config.home_assistant)
+        self.settings = Settings(config.resolve("data/settings.json"))
+        apply_startup(config, self.settings)
         self.persona = Persona(
             name=config.persona.name,
             humor=config.persona.humor,
@@ -49,15 +57,30 @@ class Gateway:
         # Built with the configured dials first, so "classic" can return to
         # them after a live switch, then moved to the configured style.
         self.persona.set_style(config.persona.style)
+        saved_persona = self.settings.get("persona")
+        if isinstance(saved_persona, dict):
+            try:
+                apply_persona(self.persona, config, saved_persona)
+            except (ValueError, TypeError) as exc:
+                log.error("ignoring saved persona settings: %s", exc)
         self.memory = Memory(config.resolve(config.memory.path))
         self.asr = build_asr(config.asr)
         self.llm = build_llm(config.llm)
         self.tts = build_tts(config.tts)
-        self.home = build_home(config.home_assistant)
+        try:
+            self.home = build_home(config.home_assistant)
+        except ValueError as exc:
+            if self.settings.get("home_assistant") is None:
+                raise
+            log.error("saved Home Assistant settings are invalid (%s); using config.yaml", exc)
+            config.home_assistant = self.configured_home
+            self.home = build_home(config.home_assistant)
         # The persona only mentions the house when there is a house to mention.
         self.persona.house_devices = self.home.describe() if self.home else ""
         self.router = build_router(config.router, self.home)
         self._sessions: dict[str, Session] = {}
+        self.connected_at: dict[str, float] = {}
+        self.admin = Admin(self, os.environ.get("TARS_ADMIN_PASSWORD"))
         self._last_snapshot: Path | None = None
         self._audition_tts: dict[tuple[str, float | None], TTSProvider] = {}
 
@@ -103,13 +126,70 @@ class Gateway:
             router=self.router,
         )
         self._sessions[device_id] = session
+        self.connected_at[device_id] = time.time()
         try:
             await session.run()
         except Exception:
             log.exception("session for %s died", device_id)
         finally:
-            self._sessions.pop(device_id, None)
+            if self._sessions.get(device_id) is session:
+                self._sessions.pop(device_id, None)
+                self.connected_at.pop(device_id, None)
             log.info("device disconnected: %s", device_id)
+
+    # --------------------------------------------------------- settings panel
+
+    @property
+    def sessions(self) -> dict[str, Session]:
+        return self._sessions
+
+    def set_persona(self, values: dict[str, Any]) -> None:
+        apply_persona(self.persona, self.config, values)
+        p = self.persona
+        self.settings.set(
+            "persona",
+            {"style": p.style, "humor": p.humor, "honesty": p.honesty, "language": p.language},
+        )
+        log.info("persona saved: style=%s humor=%d honesty=%d language=%s",
+                 p.style, p.humor, p.honesty, p.language)
+
+    def reset_persona(self) -> None:
+        self.settings.clear("persona")
+        original = self.configured_persona
+        apply_persona(self.persona, self.config, {"style": original.style})
+        self.persona.language = self.config.persona.language = original.language
+
+    async def set_home(self, block: dict[str, Any]) -> None:
+        """Validate, save and switch to a new allowlist; new conversations use it."""
+        raw = effective_home(self.configured_home, block)
+        home = build_home(raw)
+        router = build_router(self.config.router, home)
+        self.settings.set("home_assistant", block)
+        self._swap_home(raw, home, router)
+
+    async def reset_home(self) -> None:
+        home = build_home(self.configured_home)
+        router = build_router(self.config.router, home)
+        self.settings.clear("home_assistant")
+        self._swap_home(self.configured_home, home, router)
+
+    def _swap_home(self, raw: dict[str, Any], home: Any, router: Any) -> None:
+        old = (self.home, self.router)
+        self.config.home_assistant = raw
+        self.home, self.router = home, router
+        self.persona.house_devices = home.describe() if home else ""
+        # A conversation in progress still holds the old clients; close them later.
+        asyncio.get_running_loop().call_later(
+            60, lambda: asyncio.ensure_future(self._close_clients(*old))
+        )
+        if home is not None:
+            asyncio.ensure_future(self._check_home())
+
+    @staticmethod
+    async def _close_clients(*clients: Any) -> None:
+        for client in clients:
+            if client is not None:
+                await client.aclose()
 
     # -------------------------------------------------------------------- http
 
@@ -333,8 +413,9 @@ class Gateway:
 
     # ------------------------------------------------------------------- serve
 
-    async def serve_forever(self) -> None:
-        app = web.Application()
+    def http_app(self) -> web.Application:
+        app = web.Application(middlewares=[self.admin.middleware])
+        self.admin.register(app)
         # The firmware POSTs when it has a system-info body and GETs when it
         # does not (ota.cc picks the method from the payload length), and it is
         # inconsistent about the trailing slash. Accept all four.
@@ -347,8 +428,10 @@ class Gateway:
         app.router.add_get("/health", self._handle_health)
         app.router.add_get("/debug/persona", self._handle_persona)
         app.router.add_post("/debug/persona", self._handle_persona)
+        return app
 
-        runner = web.AppRunner(app)
+    async def serve_forever(self) -> None:
+        runner = web.AppRunner(self.http_app())
         await runner.setup()
         site = web.TCPSite(
             runner, self.config.server.host, self.config.server.http_port
@@ -455,3 +538,4 @@ class Gateway:
         if self.router is not None:
             await self.router.aclose()
         self.memory.close()
+        self.admin.close()

@@ -20,6 +20,7 @@ Ask the user for these first; they cannot be generated:
 3. Whether they want a device token (recommended unless the LAN is trusted).
 4. Only if they want house control: a Home Assistant long-lived access token
    and which entities TARS may touch.
+5. A password for the settings panel (`TARS_ADMIN_PASSWORD`), if they want it.
 
 Then, on a Linux machine with Docker and Compose:
 
@@ -51,6 +52,11 @@ values.
 | First answer slow, later ones fine | Piper voice download on first use |
 
 ## Changing the configuration
+
+With `TARS_ADMIN_PASSWORD` set, the panel at `http://<gateway-ip>:8003/admin/`
+covers persona, memory and the Home Assistant allowlist, and is the easiest
+route for a user. It saves to `data/settings.json`, which wins over
+`config.yaml`; delete a section there (or use the panel's reset) to fall back.
 
 Copy `gateway/config.example.yaml` to `./config.yaml`, uncomment its volume
 line in `docker-compose.yml`, edit, then `docker compose up -d`. Every option

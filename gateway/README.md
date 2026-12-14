@@ -49,8 +49,11 @@ Two ports open: the WebSocket on 8000 and an HTTP endpoint on 8003 serving:
 | `GET/POST /debug/persona` | read or switch persona style and dials live |
 | `POST /debug/say` | play a line on a board with trial voice settings |
 | `POST /debug/snapshot` | make the board photograph its own screen |
+| `/admin/` | the settings panel, only when `TARS_ADMIN_PASSWORD` is set |
 
-Everything under `/debug/` is unauthenticated and changes nothing on disk;
+Nothing under `/debug/` is saved. Without `TARS_ADMIN_PASSWORD` it is
+unauthenticated; with it, `/debug/` needs the password as
+`Authorization: Bearer <password>` (or the panel's login cookie). Either way,
 keep port 8003 on the LAN.
 
 ## Test without hardware
@@ -111,6 +114,9 @@ curl.exe -X POST "<vm-ip>:8003/debug/persona?style=calm"
 curl.exe -X POST "<vm-ip>:8003/debug/persona?style=calm&humor=35"
 curl.exe -X POST "<vm-ip>:8003/debug/persona?style=classic"
 ```
+
+With `TARS_ADMIN_PASSWORD` set, add `-H "Authorization: Bearer <password>"`.
+To make a style stick across restarts, save it in the settings panel.
 
 Or say it. The gateway catches these before the LLM, the way it catches
 "that's all", answers with a fixed line and costs no tokens:

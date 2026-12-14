@@ -20,8 +20,8 @@ nothing else, is what makes it feel live.
 ## Requirements
 
 - Python 3.11+
-- `libopus0` — the Opus binding is ctypes against the system library
-- `ffmpeg` — transcoding and the voice colouring
+- `libopus0` - the Opus binding is ctypes against the system library
+- `ffmpeg` - transcoding and the voice colouring
 
 ```bash
 sudo apt install libopus0 ffmpeg
@@ -65,22 +65,22 @@ The suite stubs ASR/LLM/TTS and the codec, so it needs no keys and no libopus.
 
 ## Configuration notes
 
-**`server.auth_token`** — the device sends it as `Authorization: Bearer`. Null
+**`server.auth_token`** - the device sends it as `Authorization: Bearer`. Null
 disables the check, which is only acceptable on a trusted LAN. The gateway logs
 a warning when it starts that way.
 
-**`server.public_host`** — baked into the WebSocket URL handed to the device by
+**`server.public_host`** - baked into the WebSocket URL handed to the device by
 the OTA endpoint, so it must be the address the *device* can reach.
 
-**`tts.effects`** — `pitch_scale` below 1 lowers pitch and shifts formants down
+**`tts.effects`** - `pitch_scale` below 1 lowers pitch and shifts formants down
 with it, which is what reads as a larger body rather than a slowed-down human.
 The tempo is corrected back so speech rate is unchanged. Start at 0.93 and tune
 by ear; below about 0.85 it stops sounding like a person.
 
-**`persona.humor` / `persona.honesty`** — rewrite the system prompt rather than
+**`persona.humor` / `persona.honesty`** - rewrite the system prompt rather than
 selecting between prompts, so the voice stays continuous across the range.
 
-**`persona.style`** — the one thing that *does* select a different block: the
+**`persona.style`** - the one thing that *does* select a different block: the
 dials could not make TARS less chatty, because the closing quips and remarks
 about the user came from the voice text, not the humour number.
 
@@ -125,7 +125,7 @@ the configured ones. Nothing is persisted -- a restart returns to
 calm cut small talk to a clause, but explained things in longer, flatter
 sentences rather than shorter ones.
 
-**`memory.aliases`** — a second terminal sharing another's conversation. Maps
+**`memory.aliases`** - a second terminal sharing another's conversation. Maps
 its Device-Id (MAC) to the one whose memory it uses; the TouchDeck 7B runs this
 way against the TARS board. Persona and its style are global, not per device.
 
@@ -138,7 +138,7 @@ the active one, uncomment the other, then restart:
 sudo systemctl restart tars-gateway
 ```
 
-Check which one took effect — the log line names it, and so does:
+Check which one took effect - the log line names it, and so does:
 
 ```bash
 cd ~/TARS/gateway && .venv/bin/python -c "from tars.config import Config; c=Config.load('config.yaml'); print(c.llm.require('model'))"
@@ -157,7 +157,7 @@ state still switches the lamp; TARS just says he cannot speak.
 **Gemini is not the fallback it looks like.** Measured 2026-09-21 on a
 three-word prompt: 14.5 s, 12.2 s, then a 503 after 76.9 s. Worse than the
 latency, `reasoning_effort: none` does not stop it thinking on
-`gemini-3.6-flash` — it returned `finish_reason: length` with
+`gemini-3.6-flash` - it returned `finish_reason: length` with
 `completion_tokens: 0`, having spent the entire budget before saying anything.
 The block stays in the config as a documented dead end.
 

@@ -3,7 +3,7 @@
 
 Judging raw voices is misleading: the pitch and formant shift changes a voice
 enough that the best raw candidate is not always the best finished one. This
-renders the *finished* article — engine, voice and effects together — with a
+renders the *finished* article - engine, voice and effects together - with a
 spoken index before each take, so the choice is made on what ships.
 
     python tools/voice_lab.py --out compare.wav

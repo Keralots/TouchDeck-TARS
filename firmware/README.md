@@ -1,6 +1,6 @@
 # Firmware
 
-The board runs `78/xiaozhi-esp32` (MIT). We do not write firmware from scratch —
+The board runs `78/xiaozhi-esp32` (MIT). We do not write firmware from scratch -
 it already solves ES7210 echo cancellation, ESP-SR wake word, Opus streaming,
 the LCD emotion UI, and device-side MCP for servo/GPIO control.
 
@@ -17,10 +17,10 @@ long press on PWR turns the board off.
 
 | Button | GPIO | Action |
 |---|---|---|
-| PWR | 5 | **single click — start/stop a conversation** (`ToggleChatState`) |
-| PWR | 5 | long press — power off |
-| PWR | 5 | double click — toggle backlight |
-| PWR | 5 | triple click — re-enter Wi-Fi config mode |
+| PWR | 5 | **single click - start/stop a conversation** (`ToggleChatState`) |
+| PWR | 5 | long press - power off |
+| PWR | 5 | double click - toggle backlight |
+| PWR | 5 | triple click - re-enter Wi-Fi config mode |
 | PLUS / VOL+ | 4 | volume up (long press: max) |
 | BOOT / VOL− | 0 | volume down (long press: mute) |
 
@@ -67,14 +67,14 @@ python -m esptool --port COM15 --baud 921600 write-flash 0x9000 nvs.bin
 ```
 
 Keys are `ssid`, `ssid1` … `ssid9` (no suffix for the first entry) per
-`78/esp-wifi-connect/ssid_manager.cc`. Delete the CSV afterwards — it holds the
+`78/esp-wifi-connect/ssid_manager.cc`. Delete the CSV afterwards - it holds the
 Wi-Fi password in clear text.
 
 To reset the board to a clean config: `esptool erase-region 0x9000 0x4000`.
 
 ## Building our own image
 
-All 180 prebuilt assets in release v2.5.0 are Chinese — language is a
+All 180 prebuilt assets in release v2.5.0 are Chinese - language is a
 compile-time setting, one variant per board. `deploy/setup-idf.sh` provisions
 ESP-IDF 6.1 on the VM (Linux builds are markedly faster than Windows ones) and
 `deploy/build-firmware.sh` builds it.
@@ -87,7 +87,7 @@ own defaults so an upstream `git pull` does not collide with them:
 | `BOARD_TYPE_WAVESHARE_ESP32_S3_TOUCH_LCD_1_54` | this board |
 | `LANGUAGE_EN_US` | the published builds are Chinese only |
 | `OTA_URL` | points at the gateway, so a wiped NVS no longer sends the board to the vendor's cloud for activation |
-| `USE_DEVICE_AEC` | echo cancellation on the ES7210 — **see the warning below** |
+| `USE_DEVICE_AEC` | echo cancellation on the ES7210 - **see the warning below** |
 | `USE_WECHAT_MESSAGE_STYLE` | scrolling chat log instead of a large emoji face |
 
 The build script verifies each of these survived `set-target` and aborts if one
@@ -148,14 +148,14 @@ after each reply. Worth the trouble: the result is conversation with no button
 presses between turns.
 
 Whisper also hands back invented punctuation for the silence that realtime mode
-delivers constantly, which the gateway filters — see `is_speech()`.
+delivers constantly, which the gateway filters - see `is_speech()`.
 
 ### The display
 
 `CONFIG_USE_WECHAT_MESSAGE_STYLE` selects an entirely different `SetupUI()` in
 `main/display/lcd_display.cc`: a scrolling message log in `content_` instead of
 the emoji box, keeping the status bar with Wi-Fi, battery and clock. It already
-prunes history at `MAX_MESSAGES` — 40 with PSRAM, 20 without — so a long
+prunes history at `MAX_MESSAGES` - 40 with PSRAM, 20 without - so a long
 conversation does not grow without bound.
 
 Dark mode does not need a firmware change: `self.screen.set_theme` is an MCP

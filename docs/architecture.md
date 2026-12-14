@@ -51,7 +51,7 @@ Device connects with headers `Authorization`, `Protocol-Version`, `Device-Id`
    + binary Opus, then `{"type":"tts","state":"stop"}`
 
 `{"type":"llm","emotion":...}` drives the face on the LCD.
-`{"type":"mcp"}` carries JSON-RPC 2.0 for tool calls in both directions —
+`{"type":"mcp"}` carries JSON-RPC 2.0 for tool calls in both directions -
 this is the channel the servos will use in Stage 4.
 
 ## Provider abstraction

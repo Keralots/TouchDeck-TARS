@@ -6,7 +6,7 @@ the LCD emotion UI, and device-side MCP for servo/GPIO control.
 
 Board: **Waveshare ESP32-S3-Touch-LCD-1.54**
 Chip: ESP32-S3 rev 0.2, 8 MB PSRAM, 16 MB flash
-MAC / Device-Id: `aa:bb:cc:dd:ee:01` (softAP is `…:61`)
+Device-Id: the board's Wi-Fi MAC, as `esptool read-mac` prints it
 Serial: native USB CDC, VID `303A` PID `1001`
 
 ## Buttons
@@ -58,7 +58,7 @@ wifi,namespace,,
 ssid,data,string,<ssid>
 password,data,string,<password>
 channel,data,u8,<channel>
-ota_url,data,string,http://192.168.1.10:8003/xiaozhi/ota/
+ota_url,data,string,http://<vm-ip>:8003/xiaozhi/ota/
 ```
 
 ```bash
@@ -86,7 +86,7 @@ own defaults so an upstream `git pull` does not collide with them:
 |---|---|
 | `BOARD_TYPE_WAVESHARE_ESP32_S3_TOUCH_LCD_1_54` | this board |
 | `LANGUAGE_EN_US` | the published builds are Chinese only |
-| `OTA_URL` | points at the gateway, so a wiped NVS no longer sends the board to the vendor's cloud for activation |
+| `OTA_URL` | required, e.g. `http://<vm-ip>:8003/xiaozhi/ota/`; points at the gateway, so a wiped NVS no longer sends the board to the vendor's cloud for activation |
 | `USE_DEVICE_AEC` | echo cancellation on the ES7210 - **see the warning below** |
 | `USE_WECHAT_MESSAGE_STYLE` | scrolling chat log instead of a large emoji face |
 
@@ -128,7 +128,7 @@ Other ESP32 projects live on the same desk and the COM port moves between
 plugs, so prove it is TARS before writing anything:
 
 ```bash
-python -m esptool --port COMx read-mac          # must be aa:bb:cc:dd:ee:01
+python -m esptool --port COMx read-mac          # must be your board's MAC
 cd firmware/build/tars-hey-tars
 python -m esptool --port COMx --baud 921600 write-flash @flash_args
 ```

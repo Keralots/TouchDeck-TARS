@@ -12,7 +12,7 @@ SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 
 IDF_PATH="${IDF_PATH:-$HOME/esp/esp-idf}"
 XIAOZHI_DIR="${XIAOZHI_DIR:-$HOME/esp/xiaozhi-esp32}"
-OTA_URL="${OTA_URL:-http://192.168.1.10:8003/xiaozhi/ota/}"
+OTA_URL="${OTA_URL:?set OTA_URL, e.g. http://<vm-ip>:8003/xiaozhi/ota/}"
 OUT_DIR="${OUT_DIR:-$HOME/TARS/firmware/build}"
 # A WakeNet model name (wn9_computer_tts) picks one of Espressif's trained
 # detectors. Anything else is a phrase for MultiNet7, the English command
@@ -133,7 +133,7 @@ Built: $image/  (wake word: $WAKE_WORD)
 
 Copy the directory to the workstation with the board on USB. Check it is
 TARS first -- other ESP32 projects share the desk and the COM port moves:
-  python -m esptool --port COMx read-mac      # must be aa:bb:cc:dd:ee:01
+  python -m esptool --port COMx read-mac      # must be ${BOARD_MAC:-the MAC of your board}
 then, from inside the directory:
   python -m esptool --port COMx --baud 921600 write-flash @flash_args
 EOF

@@ -9,7 +9,7 @@ You speak -> dual mics -> Wi-Fi -> VM -> AI -> Wi-Fi -> speaker.
 
 - [x] `tars-gateway`: protocol, session, providers, memory, persona, MCP
 - [x] Fake device for testing without hardware
-- [x] VM `tars-ai` at 192.168.1.10, service under systemd
+- [x] VM `tars-ai` on the LAN, service under systemd
 - [x] Board flashed with **our own firmware build** (see `firmware/README.md`)
 - [x] Continuous conversation - no button between turns
 - [x] Bilingual input: Polish and English are both understood; replies are

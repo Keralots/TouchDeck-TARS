@@ -36,7 +36,7 @@ persona:
   # "classic" is the original voice. "calm" answers and stops: one sentence,
   # no closing quips, humour starts at 20%. Try it live without a restart:
   #   curl -X POST :8003/debug/persona -d '{"style": "calm"}'
-  #   curl.exe -X POST "192.168.1.10:8003/debug/persona?style=calm"  (PowerShell)
+  #   curl.exe -X POST "<vm-ip>:8003/debug/persona?style=calm"  (PowerShell)
   # and back with {"style": "classic"}; a restart always returns to this line.
   style: classic
 
@@ -166,7 +166,7 @@ home_assistant:
 
   switches:
     cinema:
-      entity_id: input_boolean.kino_mode
+      entity_id: input_boolean.cinema_mode
       description: >-
         Cinema mode. Turns on the projector, switches the amplifier to AUX and
         drops the living room lights. Takes about 20 seconds to finish.
@@ -181,7 +181,7 @@ home_assistant:
       description: The table lamp in the living room.
       aliases: ["stol", "lampa przy stole", "lampa nad stolem"]
     desk_lamp:
-      entity_id: switch.tasmota_a1b2c3_switch_relay_4
+      entity_id: switch.office_desk_lamp_relay
       description: The desk lamp in the office. Plain "lampka" (any form) means this one.
       aliases: ["lampka", "lampka na biurku", "lampa na biurku", "biurko"]
     ceiling_light:
@@ -190,8 +190,6 @@ home_assistant:
       aliases: ["sufitowka", "gorne swiatlo", "swiatlo w biurze",
                 "swiatlo pod sufitem", "zyrandol"]
     led_bars:
-      # The old light.led_bars group now holds only this one entity; pointing
-      # at it directly saves a hop and matches what the user renamed it to.
       entity_id: light.monitor_light_bars
       description: >-
         The white LED light bars on top of the office monitors that light the
@@ -279,7 +277,6 @@ home_assistant:
       description: whether the office PC is running
       aliases: ["komputer", "komp", "pc", "my pc"]
     office_power:
-      # Friendly name "OfficePower"; entity ids still say deskmini.
       entity_id: sensor.office_socket_power
       description: power drawn right now by the office socket (PC, monitors, desk)
       aliases: ["pobor pradu", "pobor mocy w biurze", "ile pradu"]

@@ -92,9 +92,9 @@ about the user came from the voice text, not the humour number.
 Try one live, on every device from the next turn, without a restart:
 
 ```bash
-curl -X POST 192.168.1.10:8003/debug/persona -d '{"style": "calm"}'
-curl -X POST 192.168.1.10:8003/debug/persona -d '{"style": "calm", "humor": 35}'
-curl -X POST 192.168.1.10:8003/debug/persona -d '{"style": "classic"}'
+curl -X POST <vm-ip>:8003/debug/persona -d '{"style": "calm"}'
+curl -X POST <vm-ip>:8003/debug/persona -d '{"style": "calm", "humor": 35}'
+curl -X POST <vm-ip>:8003/debug/persona -d '{"style": "classic"}'
 ```
 
 The same keys work as query parameters, which is the form to use from Windows
@@ -102,9 +102,9 @@ PowerShell 5.1 -- it strips the quotes out of a JSON argument to `curl.exe`,
 and the gateway answers "Expecting property name enclosed in double quotes":
 
 ```powershell
-curl.exe -X POST "192.168.1.10:8003/debug/persona?style=calm"
-curl.exe -X POST "192.168.1.10:8003/debug/persona?style=calm&humor=35"
-curl.exe -X POST "192.168.1.10:8003/debug/persona?style=classic"
+curl.exe -X POST "<vm-ip>:8003/debug/persona?style=calm"
+curl.exe -X POST "<vm-ip>:8003/debug/persona?style=calm&humor=35"
+curl.exe -X POST "<vm-ip>:8003/debug/persona?style=classic"
 ```
 
 Or say it. The gateway catches these before the LLM, the way it catches

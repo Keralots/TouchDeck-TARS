@@ -4,7 +4,9 @@ Ordering principle: prove the brain before printing 1.5 kg of PETG.
 
 ## Stage 1 - voice (working)
 
-Waveshare ESP32-S3-Touch-LCD-1.54 as a complete voice terminal.
+Started on the Waveshare ESP32-S3-Touch-LCD-1.54 as a complete voice terminal.
+The Waveshare ESP32-P4 7B with TouchDeck has since become the main terminal;
+the 1.54 still works but is no longer developed.
 You speak -> dual mics -> Wi-Fi -> VM -> AI -> Wi-Fi -> speaker.
 
 - [x] `tars-gateway`: protocol, session, providers, memory, persona, MCP

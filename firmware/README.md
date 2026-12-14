@@ -1,5 +1,10 @@
 # Firmware
 
+> **Legacy.** This board was the test bench for the gateway. It still works,
+> but it is no longer developed: the main terminal is the Waveshare ESP32-P4
+> 7B running [TouchDeck](https://github.com/Keralots/TouchDeck), which needs
+> nothing from this folder.
+
 The board runs `78/xiaozhi-esp32` (MIT). We do not write firmware from scratch -
 it already solves ES7210 echo cancellation, ESP-SR wake word, Opus streaming,
 the LCD emotion UI, and device-side MCP for servo/GPIO control.

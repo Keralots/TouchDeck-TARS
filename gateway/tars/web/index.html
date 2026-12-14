@@ -1,0 +1,35 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <title>TARS settings</title>
+    <link rel="stylesheet" href="/admin/style.css" />
+  </head>
+  <body>
+    <header class="hidden" id="top">
+      <h1>TARS</h1>
+      <nav id="nav">
+        <button data-page="status">Status</button>
+        <button data-page="persona">Persona</button>
+        <button data-page="home">Home Assistant</button>
+        <button data-page="memory">Memory</button>
+      </nav>
+      <button class="btn" id="logout">Log out</button>
+    </header>
+
+    <main>
+      <section class="card hidden" id="login">
+        <h2>TARS settings</h2>
+        <form id="login-form">
+          <div class="row"><input type="password" id="password" class="wide" placeholder="Admin password" autocomplete="current-password" /></div>
+          <div class="row"><button class="btn primary" type="submit">Log in</button><span class="error" id="login-error"></span></div>
+        </form>
+      </section>
+      <div id="page"></div>
+    </main>
+
+    <div id="toast" class="hidden"></div>
+    <script src="/admin/app.js"></script>
+  </body>
+</html>

@@ -227,12 +227,14 @@ async function memoryPage() {
 
   async function view(device) {
     const r = await api("GET", `memory/${encodeURIComponent(device)}`);
+    // replaceChildren does not flatten arrays, so the rows are spread.
+    const turns = r.rows.map((row) =>
+      el("div", { class: "turn" },
+        el("div", { class: "who" }, `${row.role}${row.tool ? " (tool call)" : ""} - ${when(row.time)}`),
+        el("div", {}, row.content || (row.tool ? "[house command]" : ""))));
     transcript.replaceChildren(
       el("h2", {}, "Last turns of " + device),
-      r.rows.length ? r.rows.map((row) =>
-        el("div", { class: "turn" },
-          el("div", { class: "who" }, `${row.role}${row.tool ? " (tool call)" : ""} - ${when(row.time)}`),
-          el("div", {}, row.content || (row.tool ? "[house command]" : "")))) : el("p", { class: "muted" }, "Empty."));
+      ...(turns.length ? turns : [el("p", { class: "muted" }, "Empty.")]));
   }
   async function forget(device) {
     if (!confirm(`Forget everything TARS remembers from ${device}? This cannot be undone.`)) return;
